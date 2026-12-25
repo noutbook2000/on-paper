@@ -32,8 +32,8 @@ function shades({ data, width, height }) {
 }
 const part = (list, q) => list[Math.min(list.length - 1, Math.floor(list.length * q))];
 
-/** How much darker than the paper around it every point is; on a dark sheet, how much lighter. */
-function ink({ W, H, px }) {
+/** How much darker than the paper around it every point is; on a dark sheet, how much lighter. `white` says that the sheet is not a dark one, whatever lies in the middle of it. */
+function ink({ W, H, px }, white) {
   const S = Math.max(24, Math.round(Math.max(W, H) / 20)),
     nx = Math.ceil(W / S),
     ny = Math.ceil(H / S),
@@ -55,7 +55,7 @@ function ink({ W, H, px }) {
         light += part(v, 0.96) - m;
       }
     }
-  const blue = light > dark * 1.25,
+  const blue = !white && light > dark * 1.25,
     // under a thick wall there is no paper to be seen: take it from the neighbors
     tiles = blue ? lo : hi,
     paper = tiles.map((_, n) => {
@@ -1417,10 +1417,135 @@ const lap = (a, b) =>
   Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
 const area = (b) => (b[2] - b[0]) * (b[3] - b[1]);
 
-/** The plan on a picture. `rooms` are boxes [left, top, right, bottom] in points of the straightened picture, where pieces of one room have the same `of`; `ways` are the openings between them, with 0 for outdoors; `door` is how wide a door is. `chalk` is the drawing itself, cut out as large as `frame`.
- * Where nothing can be made out, there are no rooms, and the drawing comes as it is. All of it is plain data, so that it can come from a worker: `helpers` gives it hands. `tell` hears how far the work is, from 0 to 1. Several floors on one sheet are read one by one; `whole` says that this is one of them. */
-export function read(picture, tell, whole) {
+/** Where on a page the plan is, as shares of its width and height: [left, top, right, bottom]. The writing around it, tables, photos of the house and the frame of the sheet stay outside. `images` are the pictures on the page, in shares too. Returns null when nothing on the page looks like a drawing. */
+export function drawing(picture, images = []) {
   const shade = shades(picture),
+    { W, H } = shade,
+    L = Math.max(W, H),
+    // a dark drawing on a white page is dark, and not the page light
+    white = part(shade.px.filter((_, n) => n % 7 === 0).sort(), 0.5) > 0.6,
+    { label, list } = shapes(ink(shade, white).px.map((v) => (v > 0.34 ? 1 : 0)), W, H),
+    boxes = images.map(([l, t, r, b]) => ({
+      x0: Math.max(0, Math.round(l * W)),
+      y0: Math.max(0, Math.round(t * H)),
+      x1: Math.min(W, Math.round(r * W)) - 1,
+      y1: Math.min(H, Math.round(b * H)) - 1,
+    })),
+    inside = (q, o, by = L * 0.01) => q.x0 > o.x0 - by && q.y0 > o.y0 - by && q.x1 < o.x1 + by && q.y1 < o.y1 + by,
+    /** How much of a place has the tone of the paper it is on. A plan is mostly blank; a photo of the house is not. */
+    blank = (o) => {
+      const S = 20;
+      let sum = 0,
+        n = 0;
+      for (let y0 = o.y0; y0 + S <= o.y1 + 1; y0 += S)
+        for (let x0 = o.x0; x0 + S <= o.x1 + 1; x0 += S) {
+          const tones = new Uint16Array(54);
+          for (let y = y0; y < y0 + S; y++)
+            for (let x = x0; x < x0 + S; x++) tones[1 + Math.min(51, Math.floor(shade.px[y * W + x] * 51))]++;
+          let most = 0;
+          for (let i = 1; i < 53; i++) most = Math.max(most, tones[i - 1] + tones[i] + tones[i + 1]);
+          sum += most / (S * S);
+          n++;
+        }
+      return n ? sum / n : 1;
+    },
+    /** Those that look like photos, as long as there is something calmer on the page. */
+    photos = (list, others = []) => {
+      const tones = list.map(blank),
+        best = Math.max(0, ...tones, ...others.map(blank));
+      return list.filter((_, i) => tones[i] < 0.81 && tones[i] < best - 0.07);
+    },
+    wide = (q) => q.x1 - q.x0 + 1,
+    high = (q) => q.y1 - q.y0 + 1,
+    size = (q) => wide(q) * high(q),
+    /** How much of each side of a shape has a line along it. */
+    sides = (q) => {
+      const deep = L * 0.02,
+        run = (down, lo, hi, from, by) => {
+          let n = 0;
+          for (let j = lo; j <= hi; j++)
+            for (let d = 0; d < deep; d++)
+              if (label[down ? j * W + from + d * by : (from + d * by) * W + j] === q.id) {
+                n++;
+                break;
+              }
+          return n / (hi - lo + 1);
+        };
+      return Math.min(
+        run(true, q.y0, q.y1, q.x0, 1),
+        run(true, q.y0, q.y1, q.x1, -1),
+        run(false, q.x0, q.x1, q.y0, 1),
+        run(false, q.x0, q.x1, q.y1, -1),
+      );
+    },
+    /** Rows and columns with something written in them: narrow closed cells, one after another. */
+    table = (q) => {
+      const w = wide(q),
+        h = high(q),
+        hole = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) hole[y * w + x] = label[(y + q.y0) * W + x + q.x0] === q.id ? 0 : 1;
+      let narrow = 0,
+        closed = 0;
+      for (const c of shapes(hole, w, h).list) {
+        if (!c || c.x0 === 0 || c.y0 === 0 || c.x1 === w - 1 || c.y1 === h - 1) continue;
+        closed += size(c);
+        if (Math.min(wide(c), high(c)) < L * 0.036 && c.n > size(c) * 0.6) narrow += size(c);
+      }
+      return narrow > size(q) * 0.45 && narrow > closed * 0.6;
+    };
+  let left = list.filter((q) => q && Math.max(wide(q), high(q)) > L * 0.035);
+  // the frame of the sheet, with whatever hangs on it
+  for (;;) {
+    const f = left.find((q) => wide(q) > W * 0.8 && high(q) > H * 0.8 && sides(q) > 0.97),
+      rest = left.filter((q) => q !== f);
+    if (!f || !rest.some((q) => size(q) > W * H * 0.04)) break;
+    left = rest;
+  }
+  left = left.filter((q) => Math.min(wide(q), high(q)) > 3 && !(size(q) > W * H * 0.01 && table(q)));
+  // writing that ran together into a line
+  left = left.filter((q) => Math.min(wide(q), high(q)) > L * 0.024 || q.n > size(q) * 0.85);
+  const free = left.filter((q) => size(q) > W * H * 0.02 && !boxes.some((o) => inside(q, o))),
+    pale = photos(boxes.filter((o) => size(o) > W * H * 0.01 && size(o) < W * H * 0.8), free);
+  left = left.filter((q) => !pale.some((o) => inside(q, o)));
+  // what lies close together is one drawing
+  const near = L * 0.03,
+    all = [];
+  for (const q of left.sort((a, b) => size(b) - size(a))) {
+    let at = { x0: q.x0, y0: q.y0, x1: q.x1, y1: q.y1 };
+    for (let i = all.length - 1; i >= 0; i--) {
+      const o = all[i];
+      if (o.x0 - at.x1 > near || at.x0 - o.x1 > near || o.y0 - at.y1 > near || at.y0 - o.y1 > near) continue;
+      at = { x0: Math.min(at.x0, o.x0), y0: Math.min(at.y0, o.y0), x1: Math.max(at.x1, o.x1), y1: Math.max(at.y1, o.y1) };
+      all.splice(i, 1);
+    }
+    all.push(at);
+  }
+  const some = all.filter((q) => size(q) > W * H * 0.01),
+    odd = photos(some),
+    large = Math.max(0, ...some.filter((q) => !odd.includes(q)).map(size)),
+    keep = some.filter((q) => !odd.includes(q) && size(q) > large * 0.3);
+  if (!keep.length) return null;
+  const more = L * 0.03,
+    at = {
+      x0: Math.min(...keep.map((q) => q.x0)),
+      y0: Math.min(...keep.map((q) => q.y0)),
+      x1: Math.max(...keep.map((q) => q.x1)),
+      y1: Math.max(...keep.map((q) => q.y1)),
+    },
+    // a picture on the page has its own light and its own edge
+    on = boxes.find((o) => inside(at, o)) ?? { x0: 0, y0: 0, x1: W, y1: H };
+  return [
+    Math.max(on.x0, at.x0 - more) / W,
+    Math.max(on.y0, at.y0 - more) / H,
+    Math.min(on.x1, at.x1 + more) / W,
+    Math.min(on.y1, at.y1 + more) / H,
+  ];
+}
+/** The plan on a picture. `rooms` are boxes [left, top, right, bottom] in points of the straightened picture, where pieces of one room have the same `of`; `ways` are the openings between them, with 0 for outdoors; `door` is how wide a door is. `chalk` is the drawing itself, cut out as large as `frame`.
+ * Where nothing can be made out, there are no rooms, and the drawing comes as it is. All of it is plain data, so that it can come from a worker: `helpers` gives it hands. `tell` hears how far the work is, from 0 to 1. A picture may bring a `small` one of the same thing: a page made of lines is drawn twice, because hairlines fade when they are made smaller afterwards. Several floors on one sheet are read one by one; `whole` says that this is one of them. */
+export function read(picture, tell, whole) {
+  const shade = shades(picture.small ?? picture),
     black = ink(shade),
     up = straight(black) ?? {
       W: shade.W,
@@ -1432,7 +1557,7 @@ export function read(picture, tell, whole) {
     all0 = up.px.slice();
   offDesk(up);
   const off = up.px.map((v, n) => (all0[n] > 0.05 && !v ? 1 : 0)),
-    map = { ...up.map, k: shade.k };
+    map = { ...up.map, k: (shade.k * picture.width) / (picture.small ?? picture).width };
   tell?.(0.15);
   const over = (v0) => Uint8Array.from(up.px, (v) => (v > v0 ? 1 : 0)),
     dark = over(0.36),

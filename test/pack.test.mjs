@@ -25,7 +25,8 @@ test('every version has a folder of its own, and nothing in it points outside', 
   }
   let links = 0;
   for (const name of await readdir(join(box, 'one', one), { recursive: true })) {
-    if (!/\.(js|css)$/.test(name)) continue;
+    // the PDF library is one closed bundle, and what it asks for is told by pages.js
+    if (!/\.(js|css)$/.test(name) || name.startsWith('pdfjs/')) continue;
     const text = await readFile(join(box, 'one', one, name), 'utf8');
     for (const [, a, b] of text.matchAll(/(?:from|import) '([^']+)'|url\(([^)]+)\)/g)) {
       const path = join(box, 'one', one, dirname(name), a ?? b);
@@ -35,6 +36,8 @@ test('every version has a folder of its own, and nothing in it points outside', 
     }
   }
   assert.ok(links > 15);
+  for (const name of ['pdf.js', 'worker.js', 'jbig2.wasm', 'openjpeg.wasm', 'LICENSE'])
+    assert.ok((await stat(join(box, 'one', one, 'pdfjs', name))).isFile(), name);
 
   assert.equal(await pack(site, join(box, 'same')), one, 'the same site is the same version');
   await cp(site, join(box, 'changed'), { recursive: true });

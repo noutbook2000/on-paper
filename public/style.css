@@ -53,6 +53,59 @@ canvas {
 #photo {
   cursor: crosshair;
 }
+/* the pages of a document, spread out on the table */
+#pages {
+  position: fixed;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: safe center;
+  gap: 46px 26px;
+  padding: 40px 0 44px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  /* what lies beyond the edge fades instead of being cut */
+  mask-image: linear-gradient(#0000, #000 22px calc(100% - 26px), #0000);
+}
+#pages[hidden] {
+  display: none;
+}
+#pages button {
+  position: relative;
+  width: var(--wide);
+  aspect-ratio: 0.707;
+  background: #fff;
+  rotate: var(--lean);
+  box-shadow: 0 0.6em 1.4em #0007;
+  transition:
+    rotate 0.25s,
+    scale 0.25s;
+}
+#pages canvas {
+  position: static;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  touch-action: auto;
+}
+#pages [aria-pressed='true'] {
+  rotate: 0deg;
+  scale: 1.03;
+  outline: 5px solid var(--paper);
+  outline-offset: 5px;
+}
+#pages span {
+  position: absolute;
+  top: calc(100% + 11px);
+  left: -20px;
+  right: -20px;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 740;
+  line-height: 1;
+}
 [data-mode='burn'] canvas {
   cursor: none;
 }

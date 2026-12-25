@@ -1,8 +1,9 @@
-// Brings the picture of a plan, and makes a home of it with a finger and with a mouse: papers taken off, laid, framed and pulled, a second floor, two floors in one picture, a picture nothing can be made out on.
+// Brings the picture of a plan, and makes a home of it with a finger and with a mouse: papers taken off, laid, framed and pulled, a second floor, two floors in one picture, a picture nothing can be made out on, and a document whose pages are floors.
 import { crc32, deflateSync } from 'node:zlib';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { launch, part, root, site, sleep } from './browser.mjs';
 import { drawn } from '../test/papers.mjs';
+import { pdf, strokes, write } from '../test/pdfs.mjs';
 
 const url = await site();
 let bad = 0;
@@ -53,6 +54,24 @@ const first = drawn(7, 1),
     blank: png({ width: 640, height: 480, data: new Uint8ClampedArray(640 * 480 * 4).fill(236) }),
     text: Buffer.from('not a picture').toString('base64'),
   };
+/** A document: a page of writing, a floor on each of the next two, and a page of writing. */
+const lines = (n, y) => Array.from({ length: n }, (_, i) => write(70, y - i * 17, 10, 'The house stands on a plot of its own and was built with brick walls and a wooden roof.')).join(''),
+  floorPage = (p, title) => {
+    const k = Math.min(400 / p.W, 330 / p.H);
+    return { w: 595, h: 842, body: write(70, 770, 22, title) + strokes(p, 90, 340, k) + lines(9, 290) };
+  },
+  ground = drawn(6),
+  text = { w: 595, h: 842, body: write(70, 770, 22, 'About the house') + lines(36, 720) };
+Object.assign(PICTURES, {
+  document: pdf([text, floorPage(ground, 'Ground floor'), floorPage(second, 'Upper floor'), text]).toString('base64'),
+  page: pdf([floorPage(ground, 'Ground floor')]).toString('base64'),
+  locked: pdf([text], {
+    info: `/ID [<00><00>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <${'11'.repeat(32)}> /U <${'22'.repeat(32)}> >>`,
+  }).toString('base64'),
+  damaged: Buffer.from('%PDF-1.7\n' + 'nothing '.repeat(300)).toString('base64'),
+});
+for (const name of ['fax', 'jbig2', 'jpx'])
+  PICTURES[name] = (await readFile(new URL(`../test/scans/${name}.pdf`, import.meta.url))).toString('base64');
 
 async function visit([how, w, h, dpr, port, half]) {
   const page = await launch(`l${port}`, port, { w, h, dpr }),
@@ -132,7 +151,7 @@ async function visit([how, w, h, dpr, port, half]) {
       await page.eval(
         `paper.bring(new File([Uint8Array.from(atob(${JSON.stringify(PICTURES[name])}),c=>c.charCodeAt(0))],'plan.png',{type:'image/png'})).then(()=>1)`,
       );
-      for (let i = 0; i < 50 && name !== 'text' && !(await page.eval('paper.tracer.ready')); i++) await sleep(200);
+      for (let i = 0; i < 50 && !['text', 'document', 'locked', 'damaged'].includes(name) && !(await page.eval('paper.tracer.ready')); i++) await sleep(200);
       await calm();
     },
     open = async (path = '') => {
@@ -249,6 +268,104 @@ async function visit([how, w, h, dpr, port, half]) {
     await page.eval('paper.burn(paper.home.rooms[0].id)');
     await sleep(2600);
     await snap('burned');
+  } else if (half === 3) {
+    // ——— a document: one page is the ground floor, another one the upper floor
+    const leaf = async (n) => {
+        await tap(
+          await page.eval(
+            `(()=>{const e=document.querySelector('#pages button[data-n="${n}"]');e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`,
+          ),
+          500,
+        );
+      },
+      papersNow = async () => {
+        for (let i = 0; i < 60 && !(await page.eval('paper.tracer.ready')); i++) await sleep(150);
+        await calm();
+        return (await papers()).length;
+      };
+    await open();
+    await page.eval('localStorage.clear()');
+    await open();
+    await bring('document');
+    if ((await says()) !== 'Which page has your plan?') fail('no question about the page', await says());
+    for (let i = 0; i < 30 && (await page.eval(`document.querySelectorAll('#pages canvas').length`)) < 4; i++) await sleep(150);
+    if ((await page.eval(`document.querySelectorAll('#pages canvas').length`)) !== 4) fail('pages are missing');
+    await leaf(3);
+    await leaf(3);
+    if (await page.eval(`!!document.querySelector('#pages [aria-pressed=true]')`)) fail('a second touch does not let go of a page');
+    await leaf(2);
+    await leaf(3);
+    await snap('pages');
+    await press('These are my floors');
+    let n = await papersNow();
+    if (n !== ground.rooms.length) fail('rooms on the page of the ground floor', n, 'of', ground.rooms.length);
+    await snap('ground');
+    await tap((await papers())[0].at);
+    await press('Yes, every room');
+    n = await papersNow();
+    if (n !== second.rooms.length) fail('rooms on the page of the upper floor', n, 'of', second.rooms.length);
+    await press('Back');
+    if ((await papers()).length !== ground.rooms.length - 1) fail('the first page forgot what was done to it');
+    await press('Back');
+    if ((await says()) !== 'Which page has your plan?') fail('no way back to the pages', await says());
+    await press('These are my floors');
+    await papersNow();
+    await press('Yes, every room');
+    await papersNow();
+    await press('Yes, every room');
+    if ((await says()) !== 'And this floor?') fail('no question about the second page', await says());
+    await press('Upstairs', 1500);
+    p = await plan();
+    if (p.rooms.filter((q) => !q.sheet).length !== ground.rooms.length || p.rooms.filter((q) => q.sheet === 1).length !== second.rooms.length)
+      fail('rooms on the floors', p.rooms.map((q) => q.sheet ?? 0).join(''));
+    if (!(await says()).includes('front door')) fail('the front door comes first, not', await says());
+    await press('Yes, that’s it');
+    await press('That’s right');
+    await press('All the names are right');
+    if (!(await says()).startsWith('Any more')) fail('after a document', await says());
+
+    // ——— a document with one page, and a frame drawn around the plan on it
+    await open();
+    await page.eval('localStorage.clear()');
+    await open();
+    await bring('page');
+    n = (await papers()).length;
+    if (n !== ground.rooms.length) fail('rooms on a single page', n, 'of', ground.rooms.length);
+    await press('Show where the plan is');
+    await snap('frame');
+    if ((await says()) !== 'Where is the plan?') fail('nothing to frame', await says());
+    await press('Back');
+    if ((await papers()).length !== n) fail('looking at the page costs papers');
+    await press('Show where the plan is');
+    // the page is as high as the words leave it; the plan begins at 90, 172 of 595, 842 and goes to 490, 502
+    const [x0, y0, k] = await page.eval(
+      `(()=>{const t=document.getElementById('told').getBoundingClientRect(),a=document.getElementById('hand').getBoundingClientRect(),w=innerWidth>1000?innerWidth*.59:innerWidth-32,h=innerWidth>1000?innerHeight*.82:a.top-t.bottom-34,x=innerWidth>1000?innerWidth*.375:16,y=innerWidth>1000?innerHeight*.11:t.bottom+16,k=Math.min(w/595,h/842);return [x+(w-595*k)/2,y+(h-842*k)/2,k]})()`,
+    );
+    await drag([x0 + 70 * k, y0 + 150 * k], [x0 + 510 * k, y0 + 520 * k]);
+    n = await papersNow();
+    if (n !== ground.rooms.length) fail('rooms in the frame', n, 'of', ground.rooms.length, await says());
+    await press('Yes, every room', 1500);
+    if ((await plan()).rooms.length !== ground.rooms.length) fail('the framed plan is another one');
+
+    // ——— scans, each packed in a way of its own, and files that cannot be used
+    for (const name of ['fax', 'jbig2', 'jpx']) {
+      await open();
+      await page.eval('localStorage.clear()');
+      await open();
+      await bring(name);
+      n = (await papers()).length;
+      if (n !== ground.rooms.length) fail(name, 'gives', n, 'rooms of', ground.rooms.length);
+    }
+    for (const [name, answer] of [
+      ['locked', 'That PDF asks for a password.'],
+      ['damaged', 'I can’t open that PDF.'],
+    ]) {
+      await open();
+      await bring(name);
+      if ((await says()) !== answer) fail(name, 'is answered with', await says());
+      await press('Back');
+      if (!(await says()).startsWith('Start at')) fail('no way back from it', await says());
+    }
   } else {
     // ——— two floors in one picture
     await open();
@@ -328,7 +445,7 @@ async function visit([how, w, h, dpr, port, half]) {
     // ——— no picture at all
     await open();
     await bring('text');
-    if ((await says()) !== 'That is not a picture.') fail('a text file is taken for a picture', await says());
+    if ((await says()) !== 'I can’t open that file.') fail('a text file is taken for a picture', await says());
     await press('Back');
     if (!(await says()).startsWith('Start at')) fail('no way back', await says());
   }
@@ -342,6 +459,8 @@ await Promise.all(
     ['wide', 1440, 900, 1, 9572, 2],
     ['tall', 390, 844, 2, 9573, 1],
     ['tall', 390, 844, 2, 9574, 2],
+    ['wide', 1440, 900, 1, 9575, 3],
+    ['tall', 390, 844, 2, 9576, 3],
   ].map(visit),
 );
 console.log(bad ? `${bad} wrong` : 'plans: all right');

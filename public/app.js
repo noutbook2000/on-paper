@@ -73,6 +73,7 @@ import { sound, choose, orders, outcome, clock, MEET, PLACE, GONE } from './dril
 import { sheet, W as WIDE, H as HIGH } from './sheet.js';
 import { scene, M } from './scene.js';
 import { flat } from './flat.js';
+import { isPdf, pages } from './pages.js';
 import { tracing } from './tracing.js';
 import { floor, likely, settle as house, sheets } from './trace.js';
 
@@ -615,7 +616,7 @@ function unmend() {
 /** Out of any screen, back to the start. Nothing is lost: the home and the list of changes are kept. */
 function front() {
   hush();
-  tracer.close();
+  putAway();
   own = false;
   today = plan = sel = held = null;
   done = [];
@@ -1421,9 +1422,9 @@ function prompt(now, note = '') {
     return words(
       {
         say: `Start at ${plan.work ? 'the' : 'your'} front door.`,
-        who: `${hey}This is the ${kindOf(r0.kind).name.toLowerCase()} behind it, seen from above. Touch a paper flap where the next room is, and it unfolds. Or bring a plan you already have.`,
+        who: `${hey}This is the ${kindOf(r0.kind).name.toLowerCase()} behind it, seen from above. Touch a paper flap where the next room is, and it unfolds. Or bring a plan you already have: a photo, a screenshot, or a PDF.`,
         acts: [
-          ['Use a picture of my plan', pickFile],
+          ['Use a plan I have', pickFile],
           [
             plan.work ? 'Change this room' : 'This isn’t a hall',
             () => {
@@ -1478,7 +1479,7 @@ function prompt(now, note = '') {
               },
               true,
             ],
-        ...(bare() ? [['Use a picture of this floor', pickFile, true]] : []),
+        ...(bare() ? [['Use a plan of this floor', pickFile, true]] : []),
         ...(climbs().length ? [['Another floor', askStairs, true]] : []),
         ['Start over', () => build(start(plan.work)), true],
       ],
@@ -1532,7 +1533,7 @@ function raise(next) {
   if (!more) return change(next);
   level = sheetOf(more);
   fallen = { id: more.id, t0: performance.now() };
-  change(next, false, `${STOREY[level]} is a sheet of its own. Go on with its rooms, or use a picture of that floor.`);
+  change(next, false, `${STOREY[level]} is a sheet of its own. Go on with its rooms, or use a plan of that floor.`);
 }
 let fallen = null,
   glide = null;
@@ -1812,13 +1813,34 @@ function askWho(r, now) {
 let base = null,
   pickedOne = false,
   heard = '';
+/** A document of several pages: they are spread out on the table, and a touch says which ones show a floor, the one with the front door first. */
+let leaves = null,
+  picked = [],
+  // which of them is being read, and what those before it gave: the papers as they lay there, and the floors made of them
+  turn = 0,
+  earlier = [],
+  coming = 0;
+/** The place on the screen for the picture, and for the pages. */
+const ground = () =>
+    view.wide
+      ? { x: view.W * 0.375, y: view.H * 0.11, w: view.W * 0.59, h: view.H * 0.82 }
+      : { x: 16, y: gap[0] + 16, w: view.W - 32, h: Math.max(150, gap[1] - gap[0] - 34) },
+  /** How wide a page may be for all of them to be in sight, as long as something can be made out on it. */
+  leafWide = (w, h) => {
+    const n = leaves?.count ?? 1,
+      least = view.wide ? 150 : 96;
+    let best = least;
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols);
+      best = Math.max(best, Math.min((w - 24) / cols - 26, ((h - 34) / rows - 46) * 0.707));
+    }
+    return Math.floor(Math.min(best, w - 40));
+  };
 const tracer = tracing({
     canvas: $('photo'),
-    room: () =>
-      view.wide
-        ? { x: view.W * 0.375, y: view.H * 0.11, w: view.W * 0.59, h: view.H * 0.82 }
-        : { x: 16, y: gap[0] + 16, w: view.W - 32, h: Math.max(150, gap[1] - gap[0] - 34) },
+    room: ground,
     changed: (what) => {
+      if (what === 'small' && heard === 'part') return;
       heard = what;
       if (mode !== 'trace') return;
       traceWords(what !== 'read', what === 'bare' ? 'I see no walls around that spot.' : '');
@@ -1834,13 +1856,13 @@ const tracer = tracing({
       : plan.rooms.length === 1);
 const file = document.createElement('input');
 file.type = 'file';
-file.accept = 'image/*';
+file.accept = 'image/*,application/pdf,.pdf';
 file.onchange = () => {
   bring(file.files[0]);
   file.value = '';
 };
 const pickFile = () => file.click();
-/** Takes in a picture, wherever it comes from: the button, a file dropped on the page, or the clipboard. */
+/** Takes in a picture or a PDF, wherever it comes from: the button, a file dropped on the page, or the clipboard. */
 async function bring(image) {
   if (!image) return;
   if (mode !== 'trace') {
@@ -1848,13 +1870,118 @@ async function bring(image) {
     if (!bare()) return;
     base = level ? { plan, sheet: level } : { work: plan.work, sheet: 0, from: plan };
   }
+  putAway();
   mode = 'trace';
   sel = null;
   pickedOne = false;
   heard = 'open';
-  if (await tracer.open(image)) return;
-  heard = 'fail';
   traceWords();
+  keys();
+  const me = coming;
+  let doc = null;
+  try {
+    if (await isPdf(image).catch(() => false)) doc = await pages(image);
+  } catch (e) {
+    if (me === coming) refuse(e.why);
+    return;
+  }
+  if (me !== coming) return doc?.close();
+  leaves = doc;
+  if (doc?.count > 1) return spreadOut();
+  read(doc ? doc.page(1) : image);
+}
+async function read(from) {
+  const me = coming;
+  if (!(await tracer.open(from)) && me === coming) refuse();
+}
+/** `why` a file cannot be used. */
+function refuse(why = 'fail') {
+  heard = why;
+  traceWords();
+}
+/** Clears the table: the picture, the papers and the document they came from. */
+function putAway() {
+  coming++;
+  tracer.close();
+  leaves?.close();
+  leaves = null;
+  picked = [];
+  earlier = [];
+  turn = 0;
+  leafs.replaceChildren();
+}
+const leafs = $('pages');
+/** All the pages next to each other. They are drawn as they come into sight. */
+function spreadOut() {
+  tracer.close();
+  turn = 0;
+  earlier = [];
+  heard = 'pages';
+  traceWords();
+  if (leafs.childElementCount) return;
+  const doc = leaves,
+    sight = new IntersectionObserver(
+      (list) =>
+        list.forEach(({ isIntersecting: on, target }) => {
+          if (!on) return;
+          sight.unobserve(target);
+          queue = queue.then(() => leaves === doc && show(target)).catch(() => {});
+        }),
+      { root: leafs, rootMargin: '300px' },
+    );
+  let queue = Promise.resolve();
+  async function show(leaf) {
+    const c = await doc.page(+leaf.dataset.n).picture(480);
+    leaf.style.aspectRatio = c.width / c.height;
+    leaf.prepend(c);
+  }
+  for (let n = 1; n <= doc.count; n++) {
+    const leaf = document.createElement('button');
+    leaf.type = 'button';
+    leaf.dataset.n = n;
+    leaf.ariaLabel = `Page ${n}`;
+    leaf.ariaPressed = false;
+    leaf.style.setProperty('--lean', `${((n * 7) % 5) * 0.7 - 1.4}deg`);
+    leaf.append(document.createElement('span'));
+    leaf.onclick = () => {
+      // a floor that is put on top of a home is one page
+      if (picked.includes(n)) picked = picked.filter((q) => q !== n);
+      else picked = base.sheet || picked.length > 3 ? [n] : [...picked, n];
+      traceWords(true);
+      mark();
+    };
+    leafs.append(leaf);
+    sight.observe(leaf);
+  }
+  mark();
+}
+/** Which pages were touched, and what they are taken for. */
+function mark() {
+  for (const leaf of leafs.children) {
+    const i = picked.indexOf(+leaf.dataset.n);
+    leaf.ariaPressed = i >= 0;
+    leaf.lastChild.textContent = i < 0 || picked.length < 2 ? '' : i ? 'Another floor' : 'Front door';
+  }
+}
+/** Reads the next of the pages that were touched. */
+function readLeaf() {
+  heard = 'open';
+  tracer.close();
+  traceWords();
+  keys();
+  read(leaves.page(picked[turn]));
+}
+/** One step back: to the page before, to all the pages, or off the table. */
+function backward() {
+  if (turn) {
+    tracer.lay(earlier[--turn].lay);
+    earlier.length = turn;
+    heard = 'papers';
+    traceWords();
+    return keys();
+  }
+  if (leaves?.count > 1) return spreadOut();
+  untrace();
 }
 const nearly = () => mode === 'trace' || (mode === 'build' && bare()) || atStart();
 for (const type of ['dragover', 'drop'])
@@ -1869,7 +1996,7 @@ addEventListener('paste', (e) => {
 });
 /** Off the picture, to where the drawing was before. */
 function untrace() {
-  tracer.close();
+  putAway();
   mode = 'build';
   pickedOne = false;
   plan = base.plan ?? base.from;
@@ -1877,19 +2004,65 @@ function untrace() {
   redraw();
   resume();
 }
+/** What to say when a file cannot be used. */
+const REFUSED = {
+  fail: ['I can’t open that file.', 'A photo of the plan will do, a screenshot, or a PDF.'],
+  broken: ['I can’t open that PDF.', 'It seems to be damaged. A photo of the plan will do, or a screenshot.'],
+  locked: ['That PDF asks for a password.', 'Open it yourself, take a screenshot of the plan, and bring that.'],
+  away: ['I can’t open a PDF right now.', 'Your connection is gone. A photo of the plan will do, or a screenshot.'],
+};
 function traceWords(now, note = '') {
-  const other = ['Another picture', pickFile, true],
-    back = ['Back', untrace, true],
+  const back = ['Back', backward, true],
     hey = note && `<i>${note}</i> `;
-  if (heard === 'fail')
+  if (REFUSED[heard])
     return words({
-      say: 'That is not a picture.',
-      who: 'A photo of the plan will do, or a screenshot.',
-      acts: [['Choose another file', pickFile], back],
+      say: REFUSED[heard][0],
+      who: REFUSED[heard][1],
+      acts: [['Choose another file', pickFile], ['Back', untrace, true]],
     });
+  if (heard === 'pages')
+    return words(
+      {
+        say: base.sheet ? 'Which page shows this floor?' : 'Which page has your plan?',
+        who: base.sheet
+          ? 'Touch it.'
+          : 'Touch it. If every floor has a page of its own, touch them all, the one with your front door first.',
+        acts: [
+          ...(picked.length
+            ? [[picked.length > 1 ? 'These are my floors' : base.sheet ? 'This is the floor' : 'This is my plan', readLeaf]]
+            : []),
+          ['Another file', pickFile, true],
+          ['Back', untrace, true],
+        ],
+      },
+      now,
+    );
+  if (heard === 'part')
+    return words(
+      {
+        say: 'Where is the plan?',
+        who: 'Draw a frame around it, from corner to corner.',
+        acts: [
+          [
+            'Back',
+            () => {
+              tracer.frame(false);
+              heard = 'papers';
+              traceWords();
+            },
+            true,
+          ],
+        ],
+      },
+      now,
+    );
   if (!tracer.ready)
     return words(
-      { say: 'Reading your plan.', who: 'The picture stays with you. It is not sent anywhere.', acts: [back] },
+      {
+        say: turn ? 'Reading the next floor.' : 'Reading your plan.',
+        who: `The ${leaves ? 'document' : 'picture'} stays with you. It is not sent anywhere.`,
+        acts: [back],
+      },
       now,
     );
   const n = tracer.count();
@@ -1903,7 +2076,20 @@ function traceWords(now, note = '') {
           : n > 1
             ? 'The hallway too. Touch a bare room to cover it, or draw a frame around it. Touch a paper to take it off, pull its edge to fix its size.'
             : 'I cannot make out the walls here. Touch a room, or draw a frame around it from corner to corner.'),
-      acts: [...(n > 1 ? [['Yes, every room', covered]] : []), other, back],
+      acts: [
+        ...(n > 1 ? [['Yes, every room', covered]] : []),
+        [
+          'Show where the plan is',
+          () => {
+            tracer.frame(true);
+            heard = 'part';
+            traceWords();
+          },
+          true,
+        ],
+        turn ? ['Leave this page out', () => landed([]), true] : [leaves ? 'Another file' : 'Another picture', pickFile, true],
+        back,
+      ],
     },
     now,
   );
@@ -1911,8 +2097,10 @@ function traceWords(now, note = '') {
 /** Every room has its paper. Rooms that do not touch are on two floors, or there is a room missing between them. */
 function covered() {
   const all = sheets(tracer.seen),
-    big = all.filter((l) => l.length > 2);
-  if (all.length < 2) return landed([[all[0], base.sheet]]);
+    big = all.filter((l) => l.length > 2),
+    // the first page has the front door; about the others nobody has said yet which floor they are
+    one = () => (turn ? whichFloor([all[0]]) : landed([[all[0], base.sheet]]));
+  if (all.length < 2) return one();
   const main = new Set(all[0].map((r) => r.of)),
     apart = () => {
       tracer.pick(null, (p) => !main.has(p.of));
@@ -1928,7 +2116,7 @@ function covered() {
               traceWords();
             },
           ],
-          ['Leave the pale ones out', () => landed([[all[0], base.sheet]]), true],
+          ['Leave the pale ones out', one, true],
         ],
       });
     };
@@ -1948,7 +2136,7 @@ function whichFloor(list, done = []) {
     pale = (on) => (p) => !on.some((l) => l.some((r) => r.of === p.of)),
     first = base.sheet === 0;
   if (!left.length) return landed(done);
-  if (!done.length) {
+  if (!done.length && !turn) {
     pickedOne = true;
     tracer.pick((p) => {
       pickedOne = false;
@@ -1966,8 +2154,10 @@ function whichFloor(list, done = []) {
       acts: [['Back', () => (tracer.pick(null), (pickedOne = false), traceWords(), keys()), true]],
     });
   }
-  const taken = done.map(([, k]) => k),
-    free = [1, 2, -1].filter((k) => !taken.includes(k) && (k !== 2 || taken.includes(1)));
+  const taken = [...earlier.flatMap((k) => k.floors), ...done].map(([, k]) => k),
+    // the floor in between may be on a page that is still to come
+    free = [1, 2, -1].filter((k) => !taken.includes(k) && (k !== 2 || taken.includes(1) || turn < picked.length - 1));
+  if (!free.length) return landed(done);
   tracer.pick(null, pale([left[0]]));
   words({
     say: 'And this floor?',
@@ -1978,14 +2168,22 @@ function whichFloor(list, done = []) {
 }
 /** The papers become rooms. */
 function landed(list) {
+  const here = list.map(([rooms, sheet]) => [floor(tracer.seen, rooms), sheet]);
+  tracer.pick(null);
+  if (turn < picked.length - 1) {
+    earlier[turn++] = { floors: here, lay: tracer.keep() };
+    return readLeaf();
+  }
+  // from the front door up, then down
+  const all = [...earlier.flatMap((k) => k.floors), ...here].sort(([, a], [, b]) => (a < 0 ? 9 : a) - (b < 0 ? 9 : b));
+  if (!all.some(([, k]) => k === 1)) for (const f of all) if (f[1] === 2) f[1] = 1;
   let next = base.plan ?? null;
-  for (const [rooms, sheet] of list) {
+  for (const [seen, sheet] of all) {
     const under = sheet && next && only(next, sheet > 0 ? sheet - 1 : 0).rooms,
       foot = under && (base.plan ? undefined : (under.find((r) => r.kind === 'hall' || r.kind === 'way') ?? under[0]).id),
-      more = house(next, floor(tracer.seen, rooms), { work: base.work, sheet, below: foot });
+      more = house(next, seen, { work: base.work, sheet, below: foot });
     if (more) next = more;
   }
-  tracer.pick(null);
   if (!next || next === base.plan) {
     heard = 'papers';
     return traceWords(false, 'These rooms leave no place for a front door.');
@@ -2009,6 +2207,12 @@ function trace0(now) {
   if (el.hidden === on) {
     el.hidden = !on;
     tracer.again();
+  }
+  leafs.hidden = !on || heard !== 'pages';
+  if (!leafs.hidden) {
+    const { x, y, w, h } = ground();
+    // a little wider than its place, so that the frame of a page at the edge is whole
+    leafs.style.cssText = `left:${x - 16}px;top:${y - 8}px;width:${w + 32}px;height:${h + 8}px;--wide:${leafWide(w, h)}px`;
   }
   if (on) tracer.draw(now, still);
 }

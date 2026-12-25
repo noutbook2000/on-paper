@@ -1,7 +1,8 @@
-// Reads the picture of a plan beside the page, so that the page stays awake meanwhile.
-import { read } from './read.js';
+// Works on the picture of a plan beside the page, so that the page stays awake meanwhile.
+import { drawing, read } from './read.js';
 
-onmessage = ({ data }) => {
-  const found = read(data, (share) => postMessage({ share }));
-  postMessage({ found }, [found.chalk.px.buffer, found.free.buffer, found.tight.buffer]);
+onmessage = ({ data: { find, picture } }) => {
+  if (find) return postMessage({ got: drawing(picture, find) });
+  const got = read(picture, (share) => postMessage({ share }));
+  postMessage({ got }, [got.chalk.px.buffer, got.free.buffer, got.tight.buffer]);
 };

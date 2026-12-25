@@ -20,6 +20,7 @@ const TYPES = {
   css: 'text/css',
   svg: 'image/svg+xml',
   woff2: 'font/woff2',
+  wasm: 'application/wasm',
 };
 
 /**

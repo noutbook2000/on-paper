@@ -2,8 +2,10 @@
 // Touch a bare room and paper falls on it, touch a paper and it is gone; what the reader missed can be framed by hand.
 import { helpers } from './read.js';
 
+/** The longer side of a picture as it is shown, as it is read when it is made of points, and as it is read when it is made of lines. */
 const LARGE = 2000,
   SMALL = 1000,
+  FINE = 900,
   ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - (1 - t) ** 3),
   area = ([l, t, r, b]) => Math.max(0, r - l) * Math.max(0, b - t),
   lap = (a, b) =>
@@ -35,31 +37,46 @@ export function cut(a, b, least) {
   return [best, ...cut(rest, b, least)];
 }
 
-/** Opens a picture and brings it to a size the reader likes. */
-async function picture(file) {
+/** A photo or a screenshot. `picture` gives it, or the `part` of it that is wanted, in a size the reader likes. */
+async function photo(file) {
   const img = new Image(),
     url = URL.createObjectURL(file);
   try {
     img.src = url;
     await img.decode();
-    const w = img.naturalWidth || 1200,
-      h = img.naturalHeight || 1200,
-      k = Math.min(3, LARGE / Math.max(w, h), Math.max(1, SMALL / Math.max(w, h))),
-      c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(w * k));
-    c.height = Math.max(1, Math.round(h * k));
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.fillStyle = '#fff';
-    g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(img, 0, 0, c.width, c.height);
-    return c;
   } finally {
     URL.revokeObjectURL(url);
   }
+  const w = img.naturalWidth || 1200,
+    h = img.naturalHeight || 1200;
+  return {
+    async picture(long, [l, t, r, b] = [0, 0, 1, 1]) {
+      const pw = (r - l) * w,
+        ph = (b - t) * h,
+        most = Math.max(pw, ph),
+        k = Math.min(3, long / most, Math.max(1, SMALL / most)),
+        c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(pw * k));
+      c.height = Math.max(1, Math.round(ph * k));
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, -l * w * k, -t * h * k, w * k, h * k);
+      return c;
+    },
+  };
 }
-/** Reads it beside the page, or on the page itself where the browser has no workers of this kind. */
-function reading(image, tell) {
-  const here = () => import('./read.js').then(({ read }) => read(image));
+/** The points of a canvas, as plain data. */
+function points(c) {
+  const { data, width, height } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+  return { data, width, height };
+}
+/** Has the reader work beside the page, or on the page itself where the browser has no workers of this kind. With `find` it only looks for the place of the plan. */
+function reading(task, tell) {
+  const here = () =>
+    import('./read.js').then(({ drawing, read }) =>
+      task.find ? drawing(task.picture, task.find) : read(task.picture),
+    );
   let worker;
   const done = new Promise((yes, no) => {
     try {
@@ -68,8 +85,8 @@ function reading(image, tell) {
       return no(e);
     }
     worker.onerror = no;
-    worker.onmessage = ({ data }) => (data.found ? yes(data.found) : tell(data.share));
-    worker.postMessage({ data: image.data, width: image.width, height: image.height });
+    worker.onmessage = ({ data }) => ('got' in data ? yes(data.got) : tell(data.share));
+    worker.postMessage(task);
   })
     .catch(here)
     .finally(() => worker?.terminate());
@@ -80,6 +97,11 @@ function reading(image, tell) {
 export function tracing({ canvas, room, changed }) {
   const g = canvas.getContext('2d');
   let raw = null,
+    // where the picture came from, and which part of it is read
+    source = null,
+    part = null,
+    // the whole picture is there, and a frame is to be drawn around the plan
+    framing = false,
     found = null,
     help = null,
     job = 0,
@@ -181,6 +203,19 @@ export function tracing({ canvas, room, changed }) {
     );
     return { p, all };
   }
+  /** Where the whole picture lies while it is read, or while a frame is drawn on it. */
+  function sheet() {
+    const { x, y, w, h } = room(),
+      k = Math.min(w / raw.width, h / raw.height);
+    return { x: x + (w - raw.width * k) / 2, y: y + (h - raw.height * k) / 2, w: raw.width * k, h: raw.height * k };
+  }
+  function dashed([l, t, r, b], tone, wide = 3) {
+    g.strokeStyle = tone;
+    g.lineWidth = wide;
+    g.setLineDash([9, 7]);
+    g.strokeRect(l, t, r - l, b - t);
+    g.setLineDash([]);
+  }
   function draw(now, still) {
     if (!raw) return;
     const dpr = Math.min(2, devicePixelRatio || 1),
@@ -202,24 +237,35 @@ export function tracing({ canvas, room, changed }) {
     if (!go && !dirty && was && was.k === lens.k && was.x === lens.x && was.y === lens.y) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, innerWidth, innerHeight);
-    const k = found ? (still ? 1 : ease((now - t1) / 800)) : 0;
+    const k = found && !framing ? (still ? 1 : ease((now - t1) / 800)) : 0;
     if (k < 1) {
       // the picture sinks into the table while it is being read
-      const { x, y, w, h } = room(),
-        q = Math.min(w / raw.width, h / raw.height),
-        up = still ? 1 : ease((now - raw.t0) / 500);
+      const { x, y, w, h } = sheet(),
+        up = still ? 1 : ease((now - raw.t0) / 500),
+        flat = framing ? 0 : 1;
       g.save();
-      g.globalAlpha = up * (1 - 0.55 * shown) * (1 - k);
+      g.globalAlpha = up * (1 - 0.55 * shown * flat) * (1 - k);
       g.translate(x + w / 2, y + h / 2 - (1 - up) * 40);
-      g.rotate(-0.012 - (1 - up) * 0.06);
+      g.rotate(-0.012 * flat - (1 - up) * 0.06);
       g.shadowColor = '#0007';
       g.shadowBlur = 40;
       g.shadowOffsetY = 22;
-      g.drawImage(raw, (-raw.width * q) / 2, (-raw.height * q) / 2, raw.width * q, raw.height * q);
+      g.drawImage(raw, -w / 2, -h / 2, w, h);
+      g.shadowColor = 'transparent';
+      const mark = held?.frame ?? (framing ? null : part);
+      if (mark) {
+        const [l, t, r, b] = mark.map((v, i) => (v - 0.5) * (i % 2 ? h : w));
+        g.globalAlpha = 1 - k;
+        // blue on white, so that it shows on any picture
+        g.lineWidth = 8;
+        g.strokeStyle = '#fff';
+        g.strokeRect(l, t, r - l, b - t);
+        dashed([l, t, r, b], '#1a2ad0', 4);
+      }
       g.restore();
-      if (up < 1 || found) dirty = true;
+      if (up < 1 || (found && !framing)) dirty = true;
     }
-    if (!found) return;
+    if (!found || framing) return;
     const { list, tones } = chalked(),
       [l, t, r, b] = seen(found.frame),
       lines = (c) => g.drawImage(c, l, t, r - l, b - t);
@@ -260,10 +306,7 @@ export function tracing({ canvas, room, changed }) {
       g.fillStyle = tones[0];
       g.fillRect(x0, y0, x1 - x0, y1 - y0);
       g.globalAlpha = 1;
-      g.strokeStyle = tones[0];
-      g.lineWidth = 3;
-      g.setLineDash([9, 7]);
-      g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      dashed([x0, y0, x1, y1], tones[0]);
       g.restore();
     }
   }
@@ -316,7 +359,17 @@ export function tracing({ canvas, room, changed }) {
   }
   const top = ([x, y]) => papers.find(({ box: [l, t, r, b] }) => x > l && x < r && y > t && y < b);
 
+  /** A point of the screen in shares of the whole picture. */
+  const share0 = (e) => {
+    const { x, y, w, h } = sheet();
+    return [(e.clientX - x) / w, (e.clientY - y) / h].map((v) => Math.max(0, Math.min(1, v)));
+  };
   canvas.addEventListener('pointerdown', (e) => {
+    if (framing && raw && !held && !e.button) {
+      canvas.setPointerCapture(e.pointerId);
+      held = { id: e.pointerId, p: share0(e) };
+      return;
+    }
     if (!found || held || e.button) return;
     const p = at(e),
       on = top(p);
@@ -330,6 +383,14 @@ export function tracing({ canvas, room, changed }) {
     held.old = [...on.box];
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (framing) {
+      canvas.style.cursor = 'crosshair';
+      if (held?.id !== e.pointerId) return;
+      const p = share0(e);
+      held.frame = [0, 1].map((i) => Math.min(p[i], held.p[i])).concat([0, 1].map((i) => Math.max(p[i], held.p[i])));
+      dirty = true;
+      return;
+    }
     if (!found || (held && held.id !== e.pointerId)) return;
     const p = held ? within(e) : at(e);
     if (!held) {
@@ -359,6 +420,11 @@ export function tracing({ canvas, room, changed }) {
     const h = held;
     held = null;
     dirty = true;
+    if (framing) {
+      const f = h.frame;
+      if (keep && f && Math.min(f[2] - f[0], f[3] - f[1]) > 0.05) start(source, f).catch(() => changed('fail'));
+      return;
+    }
     if (!keep) {
       if (h.on) h.on.box = h.old;
       return;
@@ -383,46 +449,91 @@ export function tracing({ canvas, room, changed }) {
   canvas.addEventListener('pointerup', (e) => drop(e, true));
   canvas.addEventListener('pointercancel', (e) => drop(e, false));
 
+  /** Reads a picture, or the `piece` of it that somebody has framed. */
+  async function start(from, piece, me = ++job) {
+    work?.stop();
+    const whole = await from.picture(LARGE * 0.7);
+    if (me !== job) return;
+    raw = whole;
+    raw.t0 = piece ? -1e4 : performance.now();
+    source = from;
+    part = piece ?? null;
+    framing = false;
+    found = help = lens = goal = chalks = ask = held = null;
+    papers = [];
+    gone = [];
+    share = shown = 0;
+    dirty = true;
+    changed('open');
+    if (!piece) {
+      work = reading({ find: whole.images ?? [], picture: points(whole) });
+      const at = await work.done;
+      if (me !== job) return;
+      // points do not get any finer when they are cut out, so a photo is cut only when most of it is something else
+      if (at && (from.lines || (at[2] - at[0]) * (at[3] - at[1]) < 0.6)) part = at;
+      dirty = true;
+    }
+    const [large, small] = await Promise.all([
+      from.picture(LARGE, part ?? undefined),
+      from.lines && from.picture(FINE, part ?? undefined),
+    ]);
+    if (me !== job) return;
+    work = reading(
+      { picture: { ...points(large), ...(small && { small: points(small) }) } },
+      (v) => me === job && (share = v),
+    );
+    const got = await work.done;
+    if (me !== job) return;
+    found = got;
+    help = helpers(found);
+    share = 1;
+    t1 = performance.now();
+    const order = [...new Set(found.rooms.map((r) => r.of))];
+    papers = found.rooms.map(({ of, box }) => fresh([...box], of, t1 + 450 + order.indexOf(of) * 70));
+    next = Math.max(0, ...order) + 1;
+    dirty = true;
+    changed('read');
+  }
+
   return {
-    /** Takes a file and reads it. Resolves to false when it is no picture. */
-    async open(file) {
+    /** Takes a file, or a page of a document, and reads it. Resolves to false when it is no picture. */
+    async open(from) {
       const me = ++job;
       work?.stop();
-      let c;
       try {
-        c = await picture(file);
+        const sheet = from.picture ? from : await photo(from);
+        if (me === job) await start(sheet, null, me);
       } catch {
-        return false;
+        return me !== job; // by now something else may be on the table
       }
-      if (me !== job) return true;
-      raw = c;
-      raw.t0 = performance.now();
-      found = help = lens = goal = chalks = ask = held = null;
-      papers = [];
-      gone = [];
-      share = shown = 0;
-      dirty = true;
-      changed('open');
-      const image = c.getContext('2d').getImageData(0, 0, c.width, c.height);
-      work = reading(image, (v) => me === job && (share = v));
-      const got = await work.done;
-      if (me !== job) return true;
-      found = got;
-      help = helpers(found);
-      share = 1;
-      t1 = performance.now();
-      const order = [...new Set(found.rooms.map((r) => r.of))];
-      papers = found.rooms.map(({ of, box }) => fresh([...box], of, t1 + 450 + order.indexOf(of) * 70));
-      next = Math.max(0, ...order) + 1;
-      dirty = true;
-      changed('read');
       return true;
+    },
+    /** The whole picture, to draw a frame around the plan on it; and back to the papers. */
+    frame(on) {
+      if (!raw) return;
+      framing = on;
+      held = null;
+      dirty = true;
     },
     close() {
       job++;
       work?.stop();
-      raw = found = help = chalks = ask = null;
+      raw = found = help = chalks = ask = source = part = held = null;
+      framing = false;
       papers = [];
+    },
+    /** Everything on the table, to put it aside for another floor, and to lay it there again. */
+    keep: () => ({ raw, source, part, found, papers, next }),
+    lay(kept) {
+      job++;
+      work?.stop();
+      ({ raw, source, part, found, papers, next } = kept);
+      help = helpers(found);
+      lens = goal = chalks = ask = held = null;
+      gone = [];
+      framing = false;
+      share = shown = 1;
+      dirty = true;
     },
     draw,
     /** The rooms as they lie there now, in the shape the next step reads. */

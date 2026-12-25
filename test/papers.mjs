@@ -90,8 +90,9 @@ export function dwelling(r) {
 }
 
 // ——— ink
+/** `marks` keeps what was drawn, in order, for a page that is made of lines and not of points. */
 export function sheet(W, H, shade = 1) {
-  return { W, H, px: new Float32Array(W * H).fill(shade) };
+  return { W, H, px: new Float32Array(W * H).fill(shade), marks: [{ box: [0, 0, W, H], v: shade }] };
 }
 const mix = (s, x, y, a, v) => {
   if (x < 0 || y < 0 || x >= s.W || y >= s.H || a <= 0) return;
@@ -99,6 +100,7 @@ const mix = (s, x, y, a, v) => {
   s.px[i] += (v - s.px[i]) * Math.min(1, a);
 };
 export function line(s, x0, y0, x1, y1, w, v = 0) {
+  s.marks.push({ line: [x0, y0, x1, y1], w, v });
   const r = w / 2 + 1,
     dx = x1 - x0,
     dy = y1 - y0,
@@ -111,6 +113,7 @@ export function line(s, x0, y0, x1, y1, w, v = 0) {
     }
 }
 export function box(s, x0, y0, x1, y1, v) {
+  s.marks.push({ box: [x0, y0, x1, y1], v });
   for (let y = Math.round(y0); y < Math.round(y1); y++)
     for (let x = Math.round(x0); x < Math.round(x1); x++) mix(s, x, y, 1, v);
 }

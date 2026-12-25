@@ -1,6 +1,6 @@
 // Walks into every screen and gets out of it: by Exit, by the browser's own back, and checks that nothing is lost.
 import { writeFile } from 'node:fs/promises';
-import { launch, root, site, sleep } from './browser.mjs';
+import { launch, part, root, site, sleep } from './browser.mjs';
 
 const url = await site();
 let bad = 0;
@@ -112,7 +112,7 @@ await Promise.all(
           await wait(700);
           await press('My partner and me');
         };
-      const kindName = await pg.eval(`import('./build.js').then(m=>m.KINDS.ours.who)`);
+      const kindName = await pg.eval(`${part('build.js')}.then(m=>m.KINDS.ours.who)`);
       const ROOM = async () => {
           await DRAW();
           await pg.eval(

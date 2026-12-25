@@ -61,6 +61,8 @@ const CHROME =
     'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
   ].find(existsSync);
 
+/** Loads one of the site's files on the page. A released version keeps them in a folder of its own, so look where the page does. */
+export const part = (file) => `import(new URL('${file}',document.querySelector('script[src]').src))`;
 /** Opens a Chrome with an empty profile and no window. `send` speaks the DevTools protocol, `eval` runs code on the page. */
 export async function launch(name, port, { w, h, dpr = 1 }) {
   if (!CHROME) throw Error('Chrome was not found: set CHROME to its path');
@@ -122,8 +124,16 @@ export async function launch(name, port, { w, h, dpr = 1 }) {
   return {
     send,
     on: (run) => listeners.push(run),
-    eval: async (expression) =>
-      (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.value,
+    // an error on the page stops the check: an empty answer would pass for a good one
+    eval: async (expression) => {
+      const { result, exceptionDetails: wrong } = await send('Runtime.evaluate', {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (wrong) throw Error(wrong.exception?.description ?? wrong.exception?.value ?? wrong.text);
+      return result?.value;
+    },
     close() {
       socket.close();
       chrome.kill();

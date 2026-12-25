@@ -1,5 +1,5 @@
 // Is the site's own font the one on the screen and on the plan, do the names of rooms fit where they were given room, and does the site open when the font never comes?
-import { launch, serve, sleep } from './browser.mjs';
+import { launch, part, serve, sleep } from './browser.mjs';
 
 /** What happens to the font on its way to the page. */
 const FATE = {
@@ -38,7 +38,7 @@ await Promise.all(
       }
       if (how === 'here') {
         const wide = await pg.eval(
-          `Promise.all([import('./draw.js'),import('./build.js')]).then(([d,b])=>{const c=document.createElement('canvas').getContext('2d'),out=[];const names=[...new Set([...paper.home.rooms.map(r=>r.name),...Object.values(b.KINDS).flatMap(k=>[k.name??k.title??k.label??k,(k.name??k.title??k.label??k)+' 2'])])].filter(n=>typeof n==='string');for(const n of names)for(const line of [n,...n.split(' ')]){c.font='800 100px "Nunito Sans"';const w=c.measureText(line).width/100/line.length;out.push([+w.toFixed(3),line])}return out.sort((a,b)=>b[0]-a[0]).slice(0,8)})`,
+          `Promise.all([${part('draw.js')},${part('build.js')}]).then(([d,b])=>{const c=document.createElement('canvas').getContext('2d'),out=[];const names=[...new Set([...paper.home.rooms.map(r=>r.name),...Object.values(b.KINDS).flatMap(k=>[k.name??k.title??k.label??k,(k.name??k.title??k.label??k)+' 2'])])].filter(n=>typeof n==='string');for(const n of names)for(const line of [n,...n.split(' ')]){c.font='800 100px "Nunito Sans"';const w=c.measureText(line).width/100/line.length;out.push([+w.toFixed(3),line])}return out.sort((a,b)=>b[0]-a[0]).slice(0,8)})`,
         );
         console.log('widest letters, room for a letter .64:', JSON.stringify(wide));
       }

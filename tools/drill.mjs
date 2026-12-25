@@ -1,7 +1,7 @@
 // Runs whole drills: a meeting place, the wait in the dark, the first beep out of the file's own silence, every name, and the result.
 import { writeFile } from 'node:fs/promises';
 import { start } from '../public/build.js';
-import { add, launch, root, site, sleep } from './browser.mjs';
+import { add, launch, part, root, site, sleep } from './browser.mjs';
 
 const url = await site();
 let bad = 0;
@@ -101,7 +101,7 @@ await Promise.all(
       }
       if (how === 'wide') {
         const dec = await pg.eval(
-          `(async()=>{const {sound}=await import('./drill.js'), b=await new OfflineAudioContext(1,44100,44100).decodeAudioData(sound(2,4).buffer), d=b.getChannelData(0), r=b.sampleRate, top=(a,z)=>{let m=0;for(let i=Math.round(a*r);i<z*r;i++)m=Math.max(m,Math.abs(d[i]));return +m.toFixed(3)};return {long:b.duration,quiet:top(0,1.99),beep:top(2.1,2.4),gap:top(2.55,2.95),third:top(4.1,4.4),rest:top(5.1,5.9)}})()`,
+          `(async()=>{const {sound}=await ${part('drill.js')}, b=await new OfflineAudioContext(1,44100,44100).decodeAudioData(sound(2,4).buffer), d=b.getChannelData(0), r=b.sampleRate, top=(a,z)=>{let m=0;for(let i=Math.round(a*r);i<z*r;i++)m=Math.max(m,Math.abs(d[i]));return +m.toFixed(3)};return {long:b.duration,quiet:top(0,1.99),beep:top(2.1,2.4),gap:top(2.55,2.95),third:top(4.1,4.4),rest:top(5.1,5.9)}})()`,
         );
         console.log(how, 'sound as the browser reads it', JSON.stringify(dec));
         if (dec.quiet > 0.01 || dec.beep < 0.9 || dec.gap > 0.01 || dec.third < 0.9 || dec.rest > 0.01)

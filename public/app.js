@@ -73,6 +73,8 @@ import { sound, choose, orders, outcome, clock, MEET, PLACE, GONE } from './dril
 import { sheet, W as WIDE, H as HIGH } from './sheet.js';
 import { scene, M } from './scene.js';
 import { flat } from './flat.js';
+import { tracing } from './tracing.js';
+import { floor, likely, settle as house, sheets } from './trace.js';
 
 /**
  * The burning sheet needs WebGL 2. Where there is none, or the browser takes it away in the middle of things,
@@ -613,6 +615,7 @@ function unmend() {
 /** Out of any screen, back to the start. Nothing is lost: the home and the list of changes are kept. */
 function front() {
   hush();
+  tracer.close();
   own = false;
   today = plan = sel = held = null;
   done = [];
@@ -729,7 +732,7 @@ $('thing').addEventListener('pointercancel', (e) => {
 });
 
 // ——— the night drill: an alarm in the dark, a clock, and a sheet that is gone after two minutes
-const LIVE = ['burn', 'mend', 'drill', 'sheet'],
+const LIVE = ['burn', 'mend', 'drill', 'sheet', 'trace'],
   DRILLS = 'on-paper.drills',
   PLACED = 'on-paper.meet',
   past = () => JSON.parse(localStorage.getItem(DRILLS) ?? '[]');
@@ -1353,6 +1356,8 @@ const again = (note) =>
     put: putWords,
     alarms: alarmWords,
     stairs: stairWords,
+    steps: stepWords,
+    trace: traceWords,
   })[mode]?.(true, note);
 
 /** What to say while rooms are being unfolded. `note` answers a move that could not work. */
@@ -1389,6 +1394,7 @@ function prompt(now, note = '') {
       now,
     );
   }
+  if (!bed && unsure()) return askOpen(r, now, hey);
   if (bed)
     return r
       ? askWho(r, now)
@@ -1415,8 +1421,9 @@ function prompt(now, note = '') {
     return words(
       {
         say: `Start at ${plan.work ? 'the' : 'your'} front door.`,
-        who: `${hey}This is the ${kindOf(r0.kind).name.toLowerCase()} behind it, seen from above. Touch a paper flap where the next room is, and it unfolds.`,
+        who: `${hey}This is the ${kindOf(r0.kind).name.toLowerCase()} behind it, seen from above. Touch a paper flap where the next room is, and it unfolds. Or bring a plan you already have.`,
         acts: [
+          ['Use a picture of my plan', pickFile],
           [
             plan.work ? 'Change this room' : 'This isn’t a hall',
             () => {
@@ -1471,6 +1478,7 @@ function prompt(now, note = '') {
               },
               true,
             ],
+        ...(bare() ? [['Use a picture of this floor', pickFile, true]] : []),
         ...(climbs().length ? [['Another floor', askStairs, true]] : []),
         ['Start over', () => build(start(plan.work)), true],
       ],
@@ -1480,11 +1488,20 @@ function prompt(now, note = '') {
 }
 /** The names a room can have: what it is, or who sleeps in it. */
 function names(r) {
-  const taken = OWN.find((k) => plan.rooms.some((q) => q.kind === k && q !== r)),
+  // a name that is only a guess is still free
+  const taken = OWN.find((k) => plan.rooms.some((q) => q.kind === k && q !== r && !q.guess)),
     pick = (k) => {
       sel = null;
       fresh = false;
-      const next = edit(plan, r.id, { kind: k, window: undefined, asked: true }),
+      const next = likely(
+          edit(plan, r.id, {
+            kind: k,
+            // windows that were put in by hand or seen on a picture stay, and a room that has none on the picture gets none
+            window: (r.window && !!r.glass) || (r.seen ? r.window : undefined),
+            asked: true,
+            guess: undefined,
+          }),
+        ),
         // stairs that lead nowhere yet lead up
         high = k === 'flight' && !next.doors.some((d) => d.stairs && [d.a, d.b].includes(r.id));
       raise((high && storey(next, r.id, 1)) || next);
@@ -1515,7 +1532,7 @@ function raise(next) {
   if (!more) return change(next);
   level = sheetOf(more);
   fallen = { id: more.id, t0: performance.now() };
-  change(next, false, `${STOREY[level]} is a sheet of its own. Go on with its rooms.`);
+  change(next, false, `${STOREY[level]} is a sheet of its own. Go on with its rooms, or use a picture of that floor.`);
 }
 let fallen = null,
   glide = null;
@@ -1768,7 +1785,7 @@ function askWho(r, now) {
   const as = (k) => () => {
     bed = false;
     sel = null;
-    change(edit(plan, r.id, { kind: k, window: undefined, asked: true }));
+    change(edit(plan, r.id, { kind: k, window: r.seen ? r.window : undefined, asked: true }));
     askDoors();
   };
   words(
@@ -1788,6 +1805,290 @@ function askWho(r, now) {
     },
     now,
   );
+}
+
+// ——— a plan that exists already: its picture is laid on the table, and paper falls on every room of it
+/** Where the picture's rooms go: the home without them, and the sheet they belong to. `pickedOne`: the next touch chooses a floor. */
+let base = null,
+  pickedOne = false,
+  heard = '';
+const tracer = tracing({
+    canvas: $('photo'),
+    room: () =>
+      view.wide
+        ? { x: view.W * 0.375, y: view.H * 0.11, w: view.W * 0.59, h: view.H * 0.82 }
+        : { x: 16, y: gap[0] + 16, w: view.W - 32, h: Math.max(150, gap[1] - gap[0] - 34) },
+    changed: (what) => {
+      heard = what;
+      if (mode !== 'trace') return;
+      traceWords(what !== 'read', what === 'bare' ? 'I see no walls around that spot.' : '');
+      keys();
+    },
+  }),
+  /** The floor on the table is still empty: one room, and nothing hangs on it but the stairs that lead here. */
+  bare = () =>
+    mode === 'build' &&
+    only(plan, level).rooms.length === 1 &&
+    (level
+      ? plan.doors.filter((d) => [d.a, d.b].includes(only(plan, level).rooms[0].id)).length === 1
+      : plan.rooms.length === 1);
+const file = document.createElement('input');
+file.type = 'file';
+file.accept = 'image/*';
+file.onchange = () => {
+  bring(file.files[0]);
+  file.value = '';
+};
+const pickFile = () => file.click();
+/** Takes in a picture, wherever it comes from: the button, a file dropped on the page, or the clipboard. */
+async function bring(image) {
+  if (!image) return;
+  if (mode !== 'trace') {
+    if (LIVE.includes(mode) || !plan) build(start());
+    if (!bare()) return;
+    base = level ? { plan, sheet: level } : { work: plan.work, sheet: 0, from: plan };
+  }
+  mode = 'trace';
+  sel = null;
+  pickedOne = false;
+  heard = 'open';
+  if (await tracer.open(image)) return;
+  heard = 'fail';
+  traceWords();
+}
+const nearly = () => mode === 'trace' || (mode === 'build' && bare()) || atStart();
+for (const type of ['dragover', 'drop'])
+  addEventListener(type, (e) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    if (type === 'drop' && nearly()) bring(e.dataTransfer.files[0]);
+  });
+addEventListener('paste', (e) => {
+  const image = [...(e.clipboardData?.files ?? [])][0];
+  if (image && nearly()) bring(image);
+});
+/** Off the picture, to where the drawing was before. */
+function untrace() {
+  tracer.close();
+  mode = 'build';
+  pickedOne = false;
+  plan = base.plan ?? base.from;
+  level = base.sheet;
+  redraw();
+  resume();
+}
+function traceWords(now, note = '') {
+  const other = ['Another picture', pickFile, true],
+    back = ['Back', untrace, true],
+    hey = note && `<i>${note}</i> `;
+  if (heard === 'fail')
+    return words({
+      say: 'That is not a picture.',
+      who: 'A photo of the plan will do, or a screenshot.',
+      acts: [['Choose another file', pickFile], back],
+    });
+  if (!tracer.ready)
+    return words(
+      { say: 'Reading your plan.', who: 'The picture stays with you. It is not sent anywhere.', acts: [back] },
+      now,
+    );
+  const n = tracer.count();
+  words(
+    {
+      say: n > 1 ? 'Is there paper on every room?' : 'Lay paper on every room.',
+      who:
+        hey +
+        (note
+          ? 'Draw a frame around the room, from corner to corner.'
+          : n > 1
+            ? 'The hallway too. Touch a bare room to cover it, or draw a frame around it. Touch a paper to take it off, pull its edge to fix its size.'
+            : 'I cannot make out the walls here. Touch a room, or draw a frame around it from corner to corner.'),
+      acts: [...(n > 1 ? [['Yes, every room', covered]] : []), other, back],
+    },
+    now,
+  );
+}
+/** Every room has its paper. Rooms that do not touch are on two floors, or there is a room missing between them. */
+function covered() {
+  const all = sheets(tracer.seen),
+    big = all.filter((l) => l.length > 2);
+  if (all.length < 2) return landed([[all[0], base.sheet]]);
+  const main = new Set(all[0].map((r) => r.of)),
+    apart = () => {
+      tracer.pick(null, (p) => !main.has(p.of));
+      words({
+        say: 'Something is missing.',
+        who: 'The pale rooms touch no other room. What lies between them, the hallway? Cover it too.',
+        acts: [
+          [
+            'Show me',
+            () => {
+              tracer.pick(null);
+              heard = 'papers';
+              traceWords();
+            },
+          ],
+          ['Leave the pale ones out', () => landed([[all[0], base.sheet]]), true],
+        ],
+      });
+    };
+  if (big.length < 2) return apart();
+  words({
+    say: big.length > 2 ? 'Are these separate floors?' : 'Are these two floors?',
+    who: 'There is bare paper between these rooms.',
+    acts: [
+      ['Yes, separate floors', () => whichFloor(big)],
+      ['No, it is one floor', apart, true],
+    ],
+  });
+}
+/** Several floors in one picture: the first touch says which one the front door is on, the next ones where the others are. */
+function whichFloor(list, done = []) {
+  const left = list.filter((l) => !done.some(([q]) => q === l)),
+    pale = (on) => (p) => !on.some((l) => l.some((r) => r.of === p.of)),
+    first = base.sheet === 0;
+  if (!left.length) return landed(done);
+  if (!done.length) {
+    pickedOne = true;
+    tracer.pick((p) => {
+      pickedOne = false;
+      const l = list.find((q) => q.some((r) => r.of === p.of));
+      if (!l) return;
+      const next = [[l, base.sheet]];
+      // onto a home that is there already comes one floor at a time
+      if (first) whichFloor(list, next);
+      else landed(next);
+    });
+    keys();
+    return words({
+      say: first ? 'Which floor has your front door?' : 'Which floor is this?',
+      who: 'Touch it.',
+      acts: [['Back', () => (tracer.pick(null), (pickedOne = false), traceWords(), keys()), true]],
+    });
+  }
+  const taken = done.map(([, k]) => k),
+    free = [1, 2, -1].filter((k) => !taken.includes(k) && (k !== 2 || taken.includes(1)));
+  tracer.pick(null, pale([left[0]]));
+  words({
+    say: 'And this floor?',
+    who: 'Where is it, seen from your front door?',
+    kinds: free.map((k) => [STOREY[k], undefined, () => whichFloor(list, [...done, [left[0], k]])]),
+    acts: [['Leave it out', () => whichFloor(list.filter((l) => l !== left[0]), done), true]],
+  });
+}
+/** The papers become rooms. */
+function landed(list) {
+  let next = base.plan ?? null;
+  for (const [rooms, sheet] of list) {
+    const under = sheet && next && only(next, sheet > 0 ? sheet - 1 : 0).rooms,
+      foot = under && (base.plan ? undefined : (under.find((r) => r.kind === 'hall' || r.kind === 'way') ?? under[0]).id),
+      more = house(next, floor(tracer.seen, rooms), { work: base.work, sheet, below: foot });
+    if (more) next = more;
+  }
+  tracer.pick(null);
+  if (!next || next === base.plan) {
+    heard = 'papers';
+    return traceWords(false, 'These rooms leave no place for a front door.');
+  }
+  mode = 'build';
+  sel = null;
+  fresh = bed = false;
+  level = base.sheet;
+  change(next);
+}
+function retrace() {
+  mode = 'trace';
+  heard = 'papers';
+  tracer.again();
+  traceWords();
+  keys();
+}
+function trace0(now) {
+  const el = $('photo'),
+    on = mode === 'trace';
+  if (el.hidden === on) {
+    el.hidden = !on;
+    tracer.again();
+  }
+  if (on) tracer.draw(now, still);
+}
+/** What a picture does not tell: where the front door is, which rooms the stairs join, what the rooms are. */
+const joint = () => plan.doors.find((d) => d.stairs && d.guess),
+  unsure = () => !!plan && (plan.front.guess || !!joint() || plan.rooms.some((r) => r.guess));
+function askOpen(r, now, hey) {
+  if (plan.front.guess) {
+    askWays('trace');
+    return;
+  }
+  if (joint()) {
+    mode = 'steps';
+    sel = null;
+    level = sheetOf(room(plan, joint().b));
+    return stepWords(now);
+  }
+  // from the front door inward, as one would walk through the home
+  const seen = new Set([plan.front.room]);
+  for (const id of seen)
+    for (const d of plan.doors) if (d.a === id || d.b === id) seen.add(d.a === id ? d.b : d.a);
+  if (r && !r.guess) return amend(r, now, hey);
+  askName(r ?? room(plan, [...seen].find((id) => room(plan, id).guess) ?? plan.rooms.find((q) => q.guess).id), now);
+}
+function askName(r, now) {
+  const n = plan.rooms.filter((q) => q.guess).length,
+    blank = r.kind === 'other' || r.kind === 'space',
+    sure = (ids) => () => {
+      sel = null;
+      fresh = false;
+      change(
+        likely({
+          ...plan,
+          rooms: plan.rooms.map((q) => (ids.includes(q.id) ? { ...q, guess: undefined, asked: true } : q)),
+        }),
+      );
+    };
+  sel = r.id;
+  fresh = true;
+  level = sheetOf(r);
+  words(
+    {
+      say: blank ? 'What room is this?' : `Is this ${kindOf(r.kind).ask}?`,
+      who: `${blank ? 'Touch what it is.' : 'If not, touch what it is.'}${n > 1 ? ` ${cap(num(n - 1))} more after this one.` : ''}`,
+      kinds: names(r),
+      acts: [
+        [blank ? 'Just a room' : 'Yes', sure([r.id])],
+        ...(n > 1 ? [['All the names are right', sure(plan.rooms.map((q) => q.id)), true]] : []),
+        ...(r.id === plan.front.room ? [] : [takeAway(r)]),
+      ],
+    },
+    now,
+  );
+}
+/** Which room the stairs stand in, on each of the two floors. */
+function stepWords(now) {
+  words(
+    {
+      say: 'Where are the stairs?',
+      who: 'Touch the room they start in, and the room they end in.',
+      kinds: floors(),
+      acts: [
+        [
+          'That’s right',
+          () => {
+            const d = joint();
+            mode = 'build';
+            change({ ...plan, doors: plan.doors.map((q) => (q === d ? { ...q, guess: undefined } : q)) });
+          },
+        ],
+      ],
+    },
+    now,
+  );
+}
+function stepAt(id) {
+  const d = joint(),
+    here = (q) => sheetOf(room(plan, q)) === sheetOf(room(plan, id)),
+    end = here(d.a) ? 'a' : here(d.b) ? 'b' : null;
+  if (end) revise({ ...plan, doors: plan.doors.map((q) => (q === d ? { ...q, [end]: id } : q)) });
 }
 
 /** The questions after the rooms. Each one is answered on the plan itself, and most of them are right already. */
@@ -1849,6 +2150,25 @@ function wayWords(now, note = '') {
     b = cur === 'front' ? null : plan.backs[cur],
     hey = note && `<i>${note}</i> `,
     add = (type) => () => addWay(type);
+  if (origin === 'trace')
+    return words(
+      {
+        say: `Is this ${plan.work ? 'the' : 'your'} front door?`,
+        who: `${hey}If it is somewhere else, touch that wall, or pull the door there.`,
+        kinds: crowded() ? floors() : null,
+        acts: [
+          [
+            'Yes, that’s it',
+            () => {
+              origin = mode = 'build';
+              change(likely({ ...plan, front: { ...plan.front, guess: undefined } }));
+            },
+          ],
+          ...(tracer.ready ? [['Back to the picture', retrace, true]] : []),
+        ],
+      },
+      now,
+    );
   TOGGLE = {
     shut: () =>
       revise({ ...plan, backs: plan.backs.map((q, i) => (i === cur ? { ...q, shut: !q.shut } : q)) }),
@@ -2213,7 +2533,7 @@ cv.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'mouse') setTimeout(() => (match.style.opacity = 0), 700);
     return;
   }
-  if (mode === 'drill' || mode === 'sheet') return;
+  if (mode === 'drill' || mode === 'sheet' || mode === 'trace') return;
   if (mode === 'mend') {
     if (fix && !carried.fly && roomAt(p, M)?.id === fix.room) fly();
     return;
@@ -2224,6 +2544,7 @@ cv.addEventListener('pointerdown', (e) => {
   if (mode === 'doors') return doorAt(p);
   if (mode === 'put') return putAt(p);
   if (mode === 'stairs') return r && stairsAt(r);
+  if (mode === 'steps') return r && stepAt(r.id);
   if (mode === 'ways') return moveWay(p);
   if (mode !== 'build' || held) return;
   if (!r) {
@@ -2566,11 +2887,12 @@ function frame(now) {
   tick();
   sign();
   lay();
+  trace0(now);
   door0();
   doormat();
   tabs.draw({
     plan,
-    mode: across0() ? 'none' : mode,
+    mode: across0() || (mode === 'build' && unsure()) ? 'none' : mode,
     items: LIVE.includes(mode) || !plan ? null : tools(),
     level: crowded() ? level : null,
     held: !!held?.made,
@@ -2617,7 +2939,7 @@ function frame(now) {
   const mid = [home.x + home.w / 2, home.y + home.h / 2];
   let rim = 0;
   const sheets = (
-    mode === 'sheet' ? [] : crowded() ? home.rooms.filter((r) => sheetOf(r) === level) : home.rooms
+    mode === 'sheet' || mode === 'trace' ? [] : crowded() ? home.rooms.filter((r) => sheetOf(r) === level) : home.rooms
   ).map((r) => {
     const s = { rect: rectOf(r) };
     if (front && !fire)
@@ -2665,6 +2987,10 @@ function frame(now) {
                 : 0.42
               : ['floor', 'doors', 'ways', 'stairs'].includes(mode)
                 ? 0
+                : mode === 'steps'
+                  ? joint().a === r.id || joint().b === r.id
+                    ? 0
+                    : 0.42
                 : sel && !held
                   ? r.id === sel
                     ? 0
@@ -2713,6 +3039,10 @@ function keys() {
     add = (text, run) => box.append(key(text, run));
   box.replaceChildren();
   if (mode === 'drill' || mode === 'sheet' || mode === 'floor') return;
+  if (mode === 'trace') {
+    tracer.papers().forEach((p, i) => add(`${pickedOne ? 'Choose' : 'Take away'} paper ${i + 1}, ${p.where}`, p.choose));
+    return;
+  }
   if (mode === 'mend') {
     if (fix) add(`Do it: ${asking(home, fix).say}`, () => fly());
     return;
@@ -2752,6 +3082,10 @@ function keys() {
         `Put the ${adding.what} in the ${q.b ? `wall to ${name(q.a === adding.room ? q.b : q.a)}` : `outer wall, ${q.side}`}`,
         () => putIn({ ...q, at: (q.lo + q.hi) / 2 }),
       );
+    return;
+  }
+  if (mode === 'steps') {
+    for (const r of rooms) add(`Stairs in: ${r.name}`, () => stepAt(r.id));
     return;
   }
   if (mode === 'stairs') {
@@ -2856,6 +3190,10 @@ Promise.race([
       return plan;
     },
     at: (x, y) => view.screen(x, y),
+    bring,
+    get tracer() {
+      return tracer;
+    },
     /** For the checks: where on the screen each thing can be touched. */
     items: () =>
       tabs.list

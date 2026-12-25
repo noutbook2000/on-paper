@@ -47,6 +47,12 @@ canvas {
   touch-action: none;
   cursor: grab;
 }
+#photo[hidden] {
+  display: none;
+}
+#photo {
+  cursor: crosshair;
+}
 [data-mode='burn'] canvas {
   cursor: none;
 }

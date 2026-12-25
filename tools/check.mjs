@@ -10,6 +10,7 @@ const GROUPS = [
   ['drill', 'walk'],
   ['mend', 'print', 'apart'],
   ['put'],
+  ['plan'],
 ];
 const asked = process.argv.slice(2);
 const run = (name) =>

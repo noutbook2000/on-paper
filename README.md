@@ -1,8 +1,8 @@
 # On Paper
 
-**Burn your home down. On paper.** Draw a plan of your home or the place where you work, touch a room to set it on fire, and see who can't get out. Then change the answer.
+**Burn your home down. On paper.** Draw a plan of your home or the place where you work, or bring one you already have. Touch a room to set it on fire, and see who can't get out. Then change the answer.
 
-[Try it](https://on-paper.amplify.app). It needs no account, and your plan stays on your device.
+[Try it](https://on-paper.amplify.app). It needs no account, and your plan and its picture stay on your device.
 
 ![The hall is on fire and the plan has come apart. Two sleepers nobody can reach are orange.](docs/fire.jpg)
 
@@ -11,12 +11,25 @@ A drawn escape plan doesn't answer back. You can mark two ways out of every room
 ## What it does
 
 1. **Draw.** Start at the front door and touch the paper flaps: each one unfolds a room. Pull a wall, a door, or a window to where it really is. Touch a wall to put one more door or window in it. Add a back door, a fire escape, a balcony, or another floor. Then say who sleeps where, and touch the rooms that have a smoke alarm.
+   Or skip the drawing: [bring a picture](#a-plan-you-already-have) of a plan.
 2. **Burn.** Touch any room. The rooms it cuts off fall from the sheet, and the people left behind turn orange.
 3. **Fix.** On Paper suggests one change at a time, starting with the one that stops somebody from being left behind.
 4. **Drill.** Pick a meeting place and lock the phone. The alarm rings, the clock runs, and you touch each name as they arrive.
 5. **Print.** One page for the fridge, with the ways out, what to buy, and who wakes whom.
 
 ![Drawing an apartment with a balcony and a fire escape: paper flaps stick out of every wall where another room could go.](docs/drawing.jpg)
+
+## A plan you already have
+
+Take a photo of the plan in your papers, or a screenshot of it. On Paper finds the walls and lays a sheet of paper on every room, puts in the doors and windows it can see, and guesses which room is which. Then it asks about what a picture can't tell: where the front door is, and who sleeps where.
+
+![The picture of a plan on a blue table. Its lines are chalk now, and a sheet of paper lies on every room.](docs/plan.jpg)
+
+Mistakes are fixed with a finger. Touch a paper to take it off, touch a bare room to cover it, pull an edge, or draw a frame around a room that wasn't found. If nothing can be made out, you can still trace the whole plan that way.
+
+For a home with several floors, bring one picture per floor, or one picture with all of them next to each other.
+
+The reader is in [`public/read.js`](public/read.js). It is plain geometry with no trained model and no server, so the picture never leaves the device.
 
 ## Where you work
 
@@ -44,8 +57,8 @@ You need Node.js 22 or newer. There is nothing to install and nothing to build.
 
 ```bash
 npm start        # the site on http://localhost:5197
-npm test         # the rules, in about five seconds
-npm run check    # the whole site in a real Chrome, in about five minutes
+npm test         # the rules and the reader, in about fifteen seconds
+npm run check    # the whole site in a real Chrome, in about six minutes
 ```
 
 `npm run check` looks for Chrome in the usual places. Set `CHROME` to its path if it's somewhere else, or `SITE` to an address to check a deployed copy.
@@ -56,9 +69,11 @@ The rules are written twice, the second time in a different way and only for the
 
 - no suggested change ever leaves anybody worse off
 - however a home is drawn, and whatever is moved in it afterward, its front door leads outside and every window that counts faces the street
+- the reader finds the rooms, doors, and windows of made-up plans in six drawing styles, also in bad photos: askew, in a shadow, out of focus
+- every home made from a picture can be burned: no rooms overlap, and each one can be reached from the front door
 - the drill file is silent until the right moment, then beeps like a smoke alarm
 
-The browser checks draw homes and a shop with a mouse and with a finger, pull every wall and door, put new doors and windows in, make every wrong move they can think of, walk out of every screen, come back after a new release, run whole drills, and print the page on A4 and US Letter.
+The browser checks draw homes and a shop with a mouse and with a finger, make homes from pictures, pull every wall and door, put new doors and windows in, make every wrong move they can think of, walk out of every screen, come back after a new release, run whole drills, and print the page on A4 and US Letter.
 
 ## The alarm on a locked phone
 
@@ -72,6 +87,8 @@ A locked phone puts a web page to sleep, and its timers sleep too. So the drill 
 | `public/build.js`, `flaps.js` | Drawing a home room by room |
 | `public/move.js` | Moving and adding doors, windows, and ways out, and pulling walls |
 | `public/draw.js`, `sheet.js` | The plan in ink, and the page for the fridge |
+| `public/read.js`, `reader.js` | Finding walls, rooms, doors, and windows in a picture |
+| `public/tracing.js`, `trace.js` | Fixing what was found with a finger, and making a home of it |
 | `public/scene.js`, `flat.js` | The paper and the fire in WebGL 2, and the flat version for browsers without it |
 | `public/drill.js`, `mend.js` | The night drill, and the words for each change |
 | `public/app.js` | The screens, the finger, and the camera |
@@ -87,6 +104,7 @@ Then `npm run pack` puts the files of this version into a folder named after the
 ## What it can't do
 
 - It doesn't know whether an alarm can be heard through a closed door.
+- It reads the walls of a plan, not the words on it. Out of 108 made-up plans in the last measurement, 96 needed no fixing, and 98% of all rooms were found. Real plans with a lot of furniture drawn in them need more fixing.
 - Rooms are rectangles, and a home has four levels at most: one down and two up from the front door.
 - It hasn't been tested with families yet.
 

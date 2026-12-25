@@ -1,0 +1,16 @@
+{
+  "name": "on-paper",
+  "version": "1.0.0",
+  "description": "Set your home on fire. On paper.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test",
+    "check": "node tools/check.mjs"
+  }
+}

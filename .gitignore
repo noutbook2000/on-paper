@@ -1,0 +1,6 @@
+node_modules/
+shots/
+.amplify/
+.secrets/
+.env*
+.DS_Store

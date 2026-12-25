@@ -1,0 +1,10 @@
+{
+  // The address of the site starts with this name.
+  "name": "on-paper",
+  "deploy": {
+    // Nothing to install and nothing to compile. The rules are checked before every release.
+    "install": "true",
+    "build": "npm test",
+    "output_directory": "public"
+  }
+}

@@ -11,6 +11,7 @@ import {
   wayOut,
   exits,
   look,
+  panes,
   ENDS,
 } from './core.js';
 import {
@@ -40,7 +41,18 @@ import {
   SIDES,
   MOST,
 } from './build.js';
-import { places, nearest, put as place, take as drop0, slide, shut, shift } from './move.js';
+import {
+  places,
+  nearest,
+  put as place,
+  take as drop0,
+  slide,
+  shut,
+  shift,
+  inner as gaps,
+  pierce,
+  wallUp,
+} from './move.js';
 import { flaps, grips } from './flaps.js';
 import { drawPlan, bedside, head, layout, landing } from './draw.js';
 import {
@@ -62,21 +74,43 @@ import { sheet, W as WIDE, H as HIGH } from './sheet.js';
 import { scene, M } from './scene.js';
 import { flat } from './flat.js';
 
-/** The burning sheet needs WebGL 2. Where there is none the same plan is shown flat, and every answer is the same. */
-function table() {
-  if (!new URLSearchParams(location.search).has('flat'))
-    try {
-      return scene(document.getElementById('sheet'));
-    } catch {
-      const old = document.getElementById('sheet'),
-        fresh = old.cloneNode();
-      old.replaceWith(fresh);
-    }
-  return flat(document.getElementById('sheet'));
+/**
+ * The burning sheet needs WebGL 2. Where there is none, or the browser takes it away in the middle of things,
+ * the same plan is shown flat, and every answer is the same. The flat plan has a canvas of its own under the first one,
+ * which goes on feeling the finger.
+ */
+let table, under;
+const cv = document.getElementById('sheet');
+function flatly() {
+  if (!under) {
+    under = document.createElement('canvas');
+    cv.before(under);
+  }
+  under.hidden = false;
+  cv.style.opacity = 0;
+  table = flat(under);
 }
-const view = table(),
+try {
+  if (new URLSearchParams(location.search).has('flat')) throw Error('asked for the flat plan');
+  const burning = scene(cv, {
+    lost() {
+      flatly();
+      resized();
+    },
+    back() {
+      cv.style.opacity = '';
+      under.hidden = true;
+      table = burning;
+      resized();
+    },
+  });
+  table = burning;
+} catch {
+  flatly();
+}
+/** Whichever of the two is on the screen now. */
+const view = new Proxy({}, { get: (_, name) => table[name] }),
   $ = (id) => document.getElementById(id),
-  cv = $('sheet'),
   still = matchMedia('(prefers-reduced-motion: reduce)').matches,
   art = document.createElement('canvas'),
   SAVE = 'on-paper.home',
@@ -1316,6 +1350,7 @@ const again = (note) =>
     doors: doorWords,
     ways: wayWords,
     windows: askWindows,
+    put: putWords,
     alarms: alarmWords,
     stairs: stairWords,
   })[mode]?.(true, note);
@@ -1374,7 +1409,7 @@ function prompt(now, note = '') {
           },
           now,
         );
-  if (r) return fresh || plan.rooms.length < 2 ? nameIt(r, now) : amend(r, now);
+  if (r) return fresh || plan.rooms.length < 2 ? nameIt(r, now) : amend(r, now, hey);
   const r0 = plan.rooms[0];
   if (plan.rooms.length < 2)
     return words(
@@ -1576,8 +1611,17 @@ function nameIt(r, now) {
     now,
   );
 }
+/** Another name for a room that is there already. */
+function rename(r) {
+  words({
+    say: 'What is this room?',
+    who: r.id === plan.front.room ? 'The one right behind your front door.' : 'Touch what it is.',
+    kinds: names(r),
+    acts: [['Back', () => prompt(), true]],
+  });
+}
 /** A room touched later: everything about it can be changed. */
-function amend(r, now) {
+function amend(r, now, hey = '') {
   const h = finish(plan).rooms.find((q) => q.id === r.id),
     first = r.id === plan.front.room,
     inner = plan.doors.filter((d) => !d.stairs),
@@ -1591,20 +1635,135 @@ function amend(r, now) {
     window: () => change(edit(plan, r.id, { window: !h.window }), true),
     front: () => askWays('build'),
   };
-  const has = [
-    first ? word('front', 'your front door') : link && word('door', link.open ? 'an open doorway' : 'a door'),
-    wide && word('window', h.window ? 'a window that opens' : 'no window'),
-  ].filter(Boolean);
+  const n = panes(h).length,
+    has = [
+      first
+        ? word('front', 'your front door')
+        : link && word('door', link.open ? 'an open doorway' : 'a door'),
+      wide && word('window', n > 1 ? `${num(n)} windows that open` : n ? 'a window that opens' : 'no window'),
+    ].filter(Boolean);
   words(
     {
       say: `${h.name}.`,
-      who: `Pull a wall to make it bigger or smaller.${has.length ? ` It has ${has.join(' and ')}: touch the words to change that.` : ''}`,
-      kinds: names(r),
-      acts: [['Done', settle], ...(first ? [] : [takeAway(r)])],
+      who: `${hey || 'Pull a wall to make it bigger or smaller.'}${has.length ? ` It has ${has.join(' and ')}: touch the words to change that.` : ''}`,
+      acts: [
+        ['Done', settle],
+        ...(spots('door', r.id).length ? [['Add a door', () => askPut('door', r.id), true]] : []),
+        ...(spots('window', r.id).length ? [['Add a window', () => askPut('window', r.id), true]] : []),
+        ['Rename it', () => rename(r), true],
+        ...(first ? [] : [takeAway(r)]),
+      ],
     },
     now,
   );
 }
+/** One more door or window for a room. `what` it is, `room` it is for, and the one that was put in or touched last: a door by its number in `doors` or `backs`, a window by its number in the room. */
+let adding = null;
+const MANY = 4;
+/** The stretches of wall that can take it. A door in an outer wall is one more way out. */
+const spots = (what, id) =>
+  what === 'window'
+    ? places(plan, 'window', id)
+    : [
+        ...gaps(plan, id),
+        ...((plan.backs?.length ?? 0) < MANY ? places(plan, 'back').filter((q) => q.room === id) : []),
+      ];
+function askPut(what, id) {
+  mode = 'put';
+  sel = id;
+  adding = { what, room: id };
+  putWords();
+  keys();
+}
+function putWords(now, note = '') {
+  const { what, room: id, door, back, pane } = adding,
+    d = plan.doors[door],
+    b = plan.backs?.[back],
+    chosen = d ?? b ?? pane !== undefined,
+    more = spots(what, id).length > 0,
+    hey = note && `<i>${note}</i> `,
+    low = (q) => q.the.replace(/^The|^That|^Your/, (m) => m.toLowerCase()),
+    name = (q) => low(finish(plan).rooms.find((r) => r.id === q)),
+    set = (list, i, v) => () =>
+      revise({ ...plan, [list]: plan[list].map((q, k) => (k === i ? { ...q, ...v } : q)) }),
+    away = () => {
+      if (d && shut(plan, d).length)
+        return putWords(true, `That is the only way into ${name(shut(plan, d)[0])}.`);
+      adding = { what, room: id };
+      revise(
+        d
+          ? { ...plan, doors: plan.doors.filter((q) => q !== d) }
+          : b
+            ? drop0(plan, back)
+            : wallUp(plan, id, pane),
+      );
+    };
+  words(
+    {
+      say: d
+        ? `A door to ${name(d.a === id ? d.b : d.a)}.`
+        : b
+          ? `${cap(GATE[b.type].replace(/^the /, 'a '))} from ${name(id)}.`
+          : chosen
+            ? `A window in ${name(id)}.`
+            : `Where is the ${what}?`,
+      who: chosen
+        ? `${hey}Pull it along the wall to where it is.${more ? ' For one more, touch a dashed wall.' : ''}`
+        : `${hey}Touch a dashed wall.${what === 'door' ? ' In an outer wall it is one more way out.' : ''}`,
+      kinds: d
+        ? [
+            ['With a door', !d.open, set('doors', door, { open: false })],
+            ['Just an opening', !!d.open, set('doors', door, { open: true })],
+          ]
+        : b
+          ? [
+              ['door', 'A back door'],
+              ['escape', 'A fire escape'],
+              ['balcony', 'A balcony'],
+            ].map(([k, t]) => [t, b.type === k, set('backs', back, { type: k })])
+          : null,
+      acts: [
+        [
+          chosen ? 'Done' : 'Back',
+          () => {
+            mode = 'build';
+            sel = id;
+            fresh = false;
+            prompt();
+            keys();
+          },
+          !chosen,
+        ],
+        ...(chosen ? [['Take it away', away, true]] : []),
+      ],
+    },
+    now,
+  );
+}
+/** Puts it where the wall was touched. A touch on the room next door means the wall between the two. */
+function putAt(p) {
+  const { what, room: id } = adding,
+    list = spots(what, id),
+    over = roomAt(p),
+    next = over && over.id !== id ? list.filter((q) => [q.a, q.b].includes(over.id)) : [],
+    to = nearest(plan, next.length ? next : list, p);
+  if (!to || (!next.length && to.far > (over ? reach(over) : 2.4)))
+    return putWords(true, list.length ? '' : 'No other wall has space for it.');
+  putIn(to);
+}
+function putIn(to) {
+  const { what, room: id } = adding;
+  if (what === 'window') {
+    adding = { what, room: id, pane: panes(room(home, id)).length };
+    return revise(place(plan, 'window', to));
+  }
+  adding = to.b
+    ? { what, room: id, door: plan.doors.length }
+    : { what, room: id, back: plan.backs?.length ?? 0 };
+  revise(to.b ? pierce(plan, to) : place(plan, 'back', to));
+}
+/** How far from a wall, inside a room, a touch still means the wall and not the room. */
+const reach = (r) => Math.min(0.9, Math.min(r.w, r.h) * 0.24);
 function askWho(r, now) {
   const as = (k) => () => {
     bed = false;
@@ -1648,7 +1807,7 @@ function doorWords(now, note = '') {
   words(
     {
       say: 'Are the doors right?',
-      who: `${note && `<i>${note}</i> `}${more ? 'Touch a dashed door to add it, and a framed one to take it out.' : 'Touch a door to take it out.'} Pull a door to move it along the wall.`,
+      who: `${note && `<i>${note}</i> `}Touch ${more ? 'a dashed door or any inner wall' : 'an inner wall'} to add one, and a framed door to take it out. Pull a door to move it.`,
       kinds: floors(),
       acts: [onward('That’s right', () => askWays('doors')), ['Back', () => resume(), true]],
     },
@@ -1701,7 +1860,7 @@ function wayWords(now, note = '') {
         ? `${hey}Pull it to its place, or touch the wall where it is.${plan.work ? ` While people are inside it is <button type="button" data-k="shut">${b.shut ? 'sometimes locked or blocked' : 'never locked or blocked'}</button>.` : ''}`
         : `${hey}Pull your front door to the wall where it really is. Then add every other way out.`,
       kinds: [
-        ...(n < 4
+        ...(n < MANY
           ? [
               ['A back door', undefined, add('door')],
               ['A fire escape', undefined, add('escape')],
@@ -1761,7 +1920,7 @@ function askWindows(now, note = '') {
   words(
     {
       say: 'Which rooms have a window that opens?',
-      who: `${note && `<i>${note}</i> `}Touch a room to add its window or take it away. Pull a window to move it.`,
+      who: `${note && `<i>${note}</i> `}Touch a room to add its window or take it away. Touch an outer wall for one more. Pull a window to move it.`,
       kinds: floors(),
       acts: [onward('That’s right', alarms), ['Back', () => askWays('doors'), true]],
     },
@@ -1774,6 +1933,25 @@ function toggleWindow(id) {
     next = edit(plan, id, { window: !was });
   if (!was && !has(next)) return askWindows(true, 'That room has no wall to the street.');
   revise(next);
+}
+/** A touch on a wall between two rooms puts a door there; a touch on an outer wall, a window. */
+function doorAt(p) {
+  const over = roomAt(p),
+    to =
+      over &&
+      nearest(
+        plan,
+        gaps(plan).filter((q) => [q.a, q.b].includes(over.id)),
+        p,
+      );
+  if (to && to.far <= reach(over)) revise(pierce(plan, to));
+}
+function windowAt(p) {
+  const r = roomAt(p, 1);
+  if (!r) return;
+  const to = nearest(plan, places(plan, 'window', r.id), p);
+  if (to && to.far <= (roomAt(p) ? reach(r) : 1.2)) return revise(place(plan, 'window', to));
+  toggleWindow(r.id);
 }
 function alarms() {
   ask0('alarms');
@@ -1896,7 +2074,7 @@ function take(flap, e) {
 /** Something on the plan was touched that can be moved: a wall, a door, a window, a way out. */
 function grab(item, e) {
   if (held) return;
-  if (item.what === 'way' && item.which !== cur) {
+  if (mode === 'ways' && item.what === 'way' && item.which !== cur) {
     cur = item.which;
     wayWords(true);
   }
@@ -1918,7 +2096,7 @@ function grab(item, e) {
             item.which === 'front' ? undefined : item.which,
           )
         : item.what === 'window'
-          ? places(plan, 'window', item.room)
+          ? places(plan, 'window', item.room, item.i)
           : null,
   };
 }
@@ -1931,7 +2109,7 @@ function pushed({ tool, base, grip, from, list }, e) {
     return { ...base, doors: base.doors.map((q) => (q === tool.door ? slide(base, q, p) : q)) };
   const to = nearest(base, list, p);
   if (!to) return base;
-  if (tool.what === 'window') return place(base, 'window', to);
+  if (tool.what === 'window') return place(base, 'window', to, tool.i);
   return place(
     base,
     tool.which === 'front' ? 'front' : 'back',
@@ -1939,37 +2117,63 @@ function pushed({ tool, base, grip, from, list }, e) {
     tool.which === 'front' ? undefined : tool.which,
   );
 }
+/** The door or window that was touched is the one the words are about. */
+function pickUp({ what, door, which, i }) {
+  const { what: kind, room: id } = adding;
+  adding = {
+    what: kind,
+    room: id,
+    ...(what === 'door'
+      ? { door: plan.doors.indexOf(door) }
+      : what === 'way'
+        ? { back: which }
+        : { pane: i }),
+  };
+  revise(plan);
+}
 /** A touch that did not turn into a pull. */
 function tap(tool) {
-  if (tool.what === 'door') toggleDoor(tool);
-  else if (tool.what === 'window') toggleWindow(tool.room);
-  else again();
+  if (mode === 'put') pickUp(tool);
+  else if (tool.what === 'door') toggleDoor(tool);
+  else if (tool.what === 'window')
+    panes(room(home, tool.room)).length > 1
+      ? revise(wallUp(plan, tool.room, tool.i))
+      : toggleWindow(tool.room);
+  else again(tool.what === 'wall' ? 'This handle moves the wall: pull it.' : '');
 }
+/** A stretch of wall where something can go, and the windows of a room, as things on the plan. */
+const rail = (q) => ({ what: 'rail', ...q, r: room(plan, q.room), lo: q.lo - 0.55, hi: q.hi + 0.55 }),
+  frames = (h, r) => panes(h).map((w, i) => ({ what: 'window', room: h.id, r, i, ...w }));
 /** What this screen lets you take hold of. The same list until something changes, so that it is not drawn anew all the time. */
 let gear = [];
 function tools() {
   const one = crowded(),
-    key = [plan, mode, mode === 'build' && !fresh ? sel : null, cur, one ? level : null];
+    key = [plan, mode, mode === 'build' && !fresh ? sel : null, cur, one ? level : null, adding];
   if (gear.key?.every((v, i) => v === key[i])) return gear.items;
   const at = (id) => room(plan, id);
   let items = null;
   if (mode === 'build' && sel && !fresh && plan.rooms.length > 1)
     items = grips(plan, at(sel)).map((g) => ({ ...g, r: at(sel) }));
   else if (mode === 'doors') items = inside0();
-  else if (mode === 'windows')
-    items = finish(plan)
-      .rooms.filter((r) => r.window)
-      .map((r) => ({ what: 'window', room: r.id, r: at(r.id), ...r.window }));
-  else if (mode === 'ways') {
+  else if (mode === 'windows') items = finish(plan).rooms.flatMap((r) => frames(r, at(r.id)));
+  else if (mode === 'put') {
+    const { what, room: id, door, back, pane } = adding;
+    items = spots(what, id).map(rail);
+    if (what === 'window')
+      items.push(...frames(room(finish(plan), id), at(id)).map((f) => ({ ...f, now: f.i === pane })));
+    else
+      items.push(
+        ...plan.doors
+          .map((d, i) => ({ what: 'door', door: d, on: true, now: i === door }))
+          .filter(({ door: d }) => !d.stairs && [d.a, d.b].includes(id)),
+        ...(plan.backs ?? [])
+          .map((e, i) => ({ what: 'way', which: i, r: at(e.room), ...e, on: i === back }))
+          .filter((e) => e.room === id),
+      );
+  } else if (mode === 'ways') {
     const which = cur === 'front' ? undefined : cur;
     items = [
-      ...places(plan, cur === 'front' ? 'front' : 'back', which).map((q) => ({
-        what: 'rail',
-        ...q,
-        r: at(q.room),
-        lo: q.lo - 0.7,
-        hi: q.hi + 0.7,
-      })),
+      ...places(plan, cur === 'front' ? 'front' : 'back', which).map(rail),
       ...[['front', plan.front], ...(plan.backs ?? []).map((b, i) => [i, b])].map(([k, e]) => ({
         what: 'way',
         which: k,
@@ -2016,7 +2220,9 @@ cv.addEventListener('pointerdown', (e) => {
   }
   const r = roomAt(p, mode === 'build' ? M : 1);
   if (mode === 'alarms') return r && toggleAlarm(r.id);
-  if (mode === 'windows') return r && toggleWindow(r.id);
+  if (mode === 'windows') return windowAt(p);
+  if (mode === 'doors') return doorAt(p);
+  if (mode === 'put') return putAt(p);
   if (mode === 'stairs') return r && stairsAt(r);
   if (mode === 'ways') return moveWay(p);
   if (mode !== 'build' || held) return;
@@ -2155,7 +2361,16 @@ function around() {
 function bench(one = crowded()) {
   // a way out at the side needs space for its name
   const aside = mode !== 'floor' && [plan.front, ...(plan.backs ?? [])].some((e) => upright(e.side)),
-    pad = mode === 'build' ? (aside ? 1.7 : 1.15) : mode === 'ways' ? (aside ? 2.1 : 1.5) : 0.35,
+    pad =
+      mode === 'build'
+        ? aside
+          ? 1.7
+          : 1.15
+        : mode === 'ways' || mode === 'put'
+          ? aside
+            ? 2.1
+            : 1.5
+          : 0.35,
     q = one ? bounds(only(plan, level).rooms) : home,
     w = Math.max(q.w + 2 * pad, view.wide ? 9.5 : 7.2),
     h = Math.max(q.h + 2 * pad + 0.5, 6.4);
@@ -2240,7 +2455,9 @@ function doormat() {
       tags.delete(k);
     }
   if (!all.length) return;
-  const papers = plan.rooms.filter((r) => !crowded() || sheetOf(r) === level).map(onScreen),
+  // on these screens a mat lies in front of a way out, and its name behind the mat
+  const mats = mode === 'ways' || (mode === 'put' && adding.what === 'door'),
+    papers = plan.rooms.filter((r) => !crowded() || sheetOf(r) === level).map(onScreen),
     taken = [];
   for (const [k, e] of all) {
     let el = tags.get(k);
@@ -2261,7 +2478,7 @@ function doormat() {
     }
     const text = cap(GATE[k === 'front' ? k : e.type].replace('the ', '')),
       r = room(plan, e.room),
-      far = M + (mode === 'ways' ? 0.85 : 0.08),
+      far = M + (mats ? 0.85 : 0.08),
       [x, y] = view.screen(...spot(r, e.side, e.at, far)),
       [ax, ay] = view.screen(...spot(r, e.side, e.at, M + 0.4)),
       one = view.screen(1, 0)[0] - view.screen(0, 0)[0];
@@ -2274,7 +2491,7 @@ function doormat() {
       el.classList.toggle('tight', tight);
       const w = el.offsetWidth,
         h = el.offsetHeight,
-        beside = one * (mode === 'ways' ? 0.95 : 0.2) + 8,
+        beside = one * (mats ? 0.95 : 0.2) + 8,
         // where the paper ends, this far along the wall
         edge = (d) => view.screen(...spot(r, e.side, e.at + d / one, M + 0.06))[0],
         tries = {
@@ -2322,9 +2539,18 @@ function doormat() {
 const across0 = () => !LIVE.includes(mode) && !!plan && across(plan).length > 0;
 let was = 0,
   eye = null;
+/** One bad frame must not be the last one. */
+function run(now) {
+  requestAnimationFrame(run);
+  frame(now);
+}
 function frame(now) {
-  if (drill?.phase === 'wait' && now - was < 400 && now - was > 0 && Date.now() - drill.t0 > 2500)
-    return requestAnimationFrame(frame);
+  if (drill?.phase === 'wait' && now - was < 400 && now - was > 0 && Date.now() - drill.t0 > 2500) return;
+  // a page opened behind another one may have no size yet
+  if (!view.W || !view.H) {
+    if (!innerWidth || !innerHeight) return;
+    resized();
+  }
   const dt = Math.min(0.05, (now - was) / 1e3);
   was = now;
   if (!held || held.flap) eye = framing();
@@ -2480,7 +2706,6 @@ function frame(now) {
   const k = now / 1e3;
   match.querySelector('#fl').setAttribute('d', flame(k, 1.25, lean));
   match.querySelector('#fi').setAttribute('d', flame(k + 0.4, 0.66, lean * 0.5));
-  requestAnimationFrame(frame);
 }
 /** The same by keyboard and screen reader. */
 function keys() {
@@ -2521,6 +2746,14 @@ function keys() {
       );
     return;
   }
+  if (mode === 'put') {
+    for (const q of spots(adding.what, adding.room))
+      add(
+        `Put the ${adding.what} in the ${q.b ? `wall to ${name(q.a === adding.room ? q.b : q.a)}` : `outer wall, ${q.side}`}`,
+        () => putIn({ ...q, at: (q.lo + q.hi) / 2 }),
+      );
+    return;
+  }
   if (mode === 'stairs') {
     for (const r of rooms) add(`Stairs in: ${r.name}`, () => stairsAt(r));
     return;
@@ -2533,7 +2766,7 @@ function keys() {
       if (mode === 'windows' && r.window)
         for (const q of places(plan, 'window', r.id).filter((w) => w.side !== r.window.side))
           add(`Move the window of ${r.name} to the ${q.side} wall`, () =>
-            revise(place(plan, 'window', { ...q, at: (q.lo + q.hi) / 2 })),
+            revise(place(plan, 'window', { ...q, at: (q.lo + q.hi) / 2 }, 0)),
           );
       continue;
     }
@@ -2546,6 +2779,8 @@ function keys() {
           add(`Move the ${s} wall of ${r.name} ${text}`, () =>
             change(shift(plan, r.id, s, wall(r, s).at + out(s) * by), true),
           );
+      for (const what of ['door', 'window'])
+        if (spots(what, r.id).length) add(`Add a ${what} to ${r.name}`, () => askPut(what, r.id));
       continue;
     }
     add(`Choose: ${r.name}`, () => {
@@ -2576,13 +2811,15 @@ function keys() {
   }
 }
 
-addEventListener('resize', () => {
+function resized() {
   view.resize();
+  view.tone(home.work);
   fit();
   clear();
   view.look(framing());
   paint();
-});
+}
+addEventListener('resize', resized);
 // the plan is a picture, so its letters have to be here before it is drawn; a slow or missing font holds nobody up
 const letters = document.fonts?.load('800 20px "Nunito Sans"').catch(() => {}) ?? Promise.resolve();
 let late = false;
@@ -2600,7 +2837,8 @@ Promise.race([
   view.look(framing());
   whole();
   keys();
-  requestAnimationFrame(frame);
+  requestAnimationFrame(run);
+  sessionStorage.removeItem('on-paper.again');
   window.paper = {
     burn,
     build,

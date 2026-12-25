@@ -183,6 +183,7 @@ export function flaps(view, { take, grab }) {
     f.body.setAttribute('d', path(box(L, T)));
     f.hit.setAttribute('d', path(box(Math.max(L, 24 / unit), Math.max(T, 22 / unit))));
     f.g.dataset.on = on ? 'yes' : 'no';
+    f.g.dataset.now = f.item.now ? 'yes' : 'no';
   }
 
   /** A block lying along a wall, from `lo` to `hi` and from `near` to `far` outward. */
@@ -207,6 +208,14 @@ export function flaps(view, { take, grab }) {
       off = still ? 0 : 0.13 * Math.sin(now / 330);
     f.over += ((f.hot ? 1 : 0) - f.over) * 0.2;
     f.body.setAttribute('d', block(r, side, at - L, at + L, off - T, off + T));
+    f.fold.setAttribute(
+      'd',
+      [-0.3, 0, 0.3]
+        .map((k) =>
+          path([point(r, side, at + L * k, off - T * 0.5), point(r, side, at + L * k, off + T * 0.5)]),
+        )
+        .join(''),
+    );
     const wide = Math.max(L + 0.2, 26 / unit),
       deep = Math.max(0.55, 24 / unit);
     f.hit.setAttribute('d', block(r, side, at - wide, at + wide, -deep, deep));
@@ -234,10 +243,12 @@ export function flaps(view, { take, grab }) {
     const wide = Math.max(half + 0.15, 24 / unit),
       deep = Math.max(0.6, 24 / unit);
     f.hit.setAttribute('d', block(r, side, at - wide, at + wide, -deep, deep));
+    f.g.dataset.now = f.item.now ? 'yes' : 'no';
   }
   function drawRail(f) {
     const { r, side, lo, hi } = f.item;
-    f.fold.setAttribute('d', path([point(r, side, lo, 0), point(r, side, hi, 0)]));
+    // there and not back again, or the dashes would fill each other's gaps
+    f.fold.setAttribute('d', path([point(r, side, lo, 0), point(r, side, hi, 0)]).slice(0, -1));
   }
 
   return {

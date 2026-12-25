@@ -1,5 +1,6 @@
 // What every check needs: the site on a local address, a real Chrome without a window, and a few homes to try.
 // Set SITE to check a deployed address instead, and CHROME when the browser is not in the usual place.
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
@@ -21,17 +22,24 @@ const TYPES = {
   woff2: 'font/woff2',
 };
 
-/** Serves `public` on a free port. `before` may delay a file, or throw to make it missing. */
-export async function serve({ port = 0, before } = {}) {
+/**
+ * Serves `public` on a free port. `before` may delay a file, or throw to make it missing.
+ * `dir` names another folder for a path, and `cache` lets the browser remember files the way a real site does.
+ */
+export async function serve({ port = 0, before, dir, cache = 'no-store' } = {}) {
   const server = http
     .createServer(async (request, reply) => {
       try {
         const path = normalize(decodeURIComponent(request.url.split('?')[0]));
         if (path.includes('..')) throw Error('outside the site');
         await before?.(path);
-        const body = await readFile(root + 'public' + (path === '/' ? '/index.html' : path));
+        const body = await readFile((dir?.(path) ?? root + 'public') + (path === '/' ? '/index.html' : path));
         const type = TYPES[path.split('.').pop()] ?? 'text/html';
-        reply.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }).end(body);
+        const tag = `"${createHash('sha256').update(body).digest('hex').slice(0, 20)}"`,
+          same = request.headers['if-none-match'] === tag;
+        reply
+          .writeHead(same ? 304 : 200, { 'content-type': type, 'cache-control': cache, etag: tag })
+          .end(same ? undefined : body);
       } catch {
         reply.writeHead(404).end();
       }

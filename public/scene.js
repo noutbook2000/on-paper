@@ -60,7 +60,8 @@ const mul = (a, b) => {
   return o;
 };
 
-export function scene(cv) {
+/** `lost` is called when the browser takes the graphics card away, `back` when it returns it and all is made anew. */
+export function scene(cv, { lost, back } = {}) {
   const gl = cv.getContext('webgl2', { alpha: false, antialias: true });
   if (!gl) throw Error('no webgl2');
   const program = (v, f) => {
@@ -86,10 +87,6 @@ export function scene(cv) {
     }
     return { p, u };
   };
-  const sheet = program(SHEET_V, SHEET_F),
-    table = program(FLAT_V, TABLE_F),
-    blur = program(FLAT_V, BLUR_F),
-    spark = program(SPARK_V, SPARK_F);
   const array = (data, slot, size) => {
     const v = gl.createVertexArray(),
       b = gl.createBuffer();
@@ -108,13 +105,29 @@ export function scene(cv) {
       const i = y * (N + 1) + x;
       idx.push(i, i + N + 1, i + 1, i + 1, i + N + 1, i + N + 2);
     }
-  const [mesh] = array(pts, 0, 2);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-  const [quad] = array([0, 0, 1, 0, 0, 1, 1, 1], 0, 2),
-    [dots, dotBuf] = array(null, 1, 4),
-    plan = gl.createTexture(),
+  let sheet, table, blur, spark, mesh, quad, dots, dotBuf, plan, soft;
+  const make = () => {
+    sheet = program(SHEET_V, SHEET_F);
+    table = program(FLAT_V, TABLE_F);
+    blur = program(FLAT_V, BLUR_F);
+    spark = program(SPARK_V, SPARK_F);
+    [mesh] = array(pts, 0, 2);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+    [quad] = array([0, 0, 1, 0, 0, 1, 1, 1], 0, 2);
+    [dots, dotBuf] = array(null, 1, 4);
+    plan = gl.createTexture();
     soft = [0, 1].map(() => ({ t: gl.createTexture(), f: gl.createFramebuffer() }));
+  };
+  make();
+  cv.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault(); // without this it never comes back
+    lost?.();
+  });
+  cv.addEventListener('webglcontextrestored', () => {
+    make();
+    back?.();
+  });
   let W = 1,
     H = 1,
     dpr = 1,

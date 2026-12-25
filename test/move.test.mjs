@@ -19,9 +19,21 @@ import {
   KINDS,
   SIDES,
 } from '../public/build.js';
-import { places, nearest, put, take, slide, shut, shift } from '../public/move.js';
+import {
+  places,
+  nearest,
+  put,
+  take,
+  slide,
+  shut,
+  shift,
+  inner,
+  pierce,
+  windows,
+  wallUp,
+} from '../public/move.js';
 import { places as flaps } from '../public/flaps.js';
-import { night, route, exits } from '../public/core.js';
+import { night, route, exits, panes } from '../public/core.js';
 
 let seed = 41;
 const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296,
@@ -88,6 +100,13 @@ function sound(plan, what) {
           .find((w) => Math.abs(w.at - n) < 0.01);
       assert.ok(W && along > W.lo + 0.6 && along < W.hi - 0.6, `${what}: a door off its wall`);
     }
+  plan.doors.forEach((d, i) => {
+    for (const q of plan.doors.slice(i + 1))
+      assert.ok(
+        d.stairs || q.stairs || Math.hypot(d.x - q.x, d.y - q.y) > 0.9,
+        `${what}: one door lies over another`,
+      );
+  });
   // the way out of the front door is free for good, a step to each side of the threshold
   const f = plan.front;
   for (let far = 0.1; far < 40; far += 0.3)
@@ -102,17 +121,22 @@ function sound(plan, what) {
       assert.ok(e.at > W.lo + 0.6 && e.at < W.hi - 0.6, `${what}: a way out in a corner`);
       assert.ok(reaches(sheet(r), spot(r, e.side, e.at, 0.2)), `${what}: a way out into a closed yard`);
     }
-    if (r.window) {
+    panes(r).forEach((w, i) => {
+      const W = wall(r, w.side);
       assert.ok(
-        reaches(sheet(r), spot(r, r.window.side, r.window.at, 0.2)),
-        `${what}: a window into a closed yard`,
+        w.half > 0.37 && w.at - w.half > W.lo && w.at + w.half < W.hi,
+        `${what}: a window in a corner`,
       );
+      assert.ok(reaches(sheet(r), spot(r, w.side, w.at, 0.2)), `${what}: a window into a closed yard`);
       for (const e of exits(r))
+        assert.ok(e.side !== w.side || Math.abs(e.at - w.at) > 1, `${what}: a window in a door`);
+      for (const o of panes(r).slice(i + 1))
         assert.ok(
-          e.side !== r.window.side || Math.abs(e.at - r.window.at) > 1,
-          `${what}: a window in a door`,
+          o.side !== w.side || Math.abs(o.at - w.at) > o.half + w.half,
+          `${what}: one window lies over another`,
         );
-    }
+    });
+    assert.equal(panes(r)[0], r.window);
     for (const p of night(home, r.id)) assert.ok(p.end);
   }
   exits(room(home, f.room)).forEach((e, i) => assert.equal(!!e.back, i > 0));
@@ -136,6 +160,10 @@ function laid(home, asp, gap) {
     assert.equal(exits(r).length, exits(q).length);
     exits(r).forEach((e, k) =>
       same(spot(r, e.side, e.at, 0), spot(q, exits(q)[k].side, exits(q)[k].at, 0), 'a way out stayed behind'),
+    );
+    assert.equal(panes(r).length, panes(q).length);
+    panes(r).forEach((w, k) =>
+      same(spot(r, w.side, w.at, 0), spot(q, panes(q)[k].side, panes(q)[k].at, 0), 'a window stayed behind'),
     );
     for (const k of ['window', 'balcony'])
       if (r[k]) same(spot(r, r[k].side, r[k].at, 0), spot(q, q[k].side, q[k].at, 0), k + ' stayed behind');
@@ -178,6 +206,9 @@ test('3 000 homes with everything moved about stay homes that can exist', () => 
           'front',
           'back',
           'window',
+          'window',
+          'brick',
+          'more',
           'wall',
           'wall',
           'door',
@@ -195,11 +226,28 @@ test('3 000 homes with everything moved about stay homes that can exist', () => 
         const m = pull(plan, a.id, [a.x + a.w / 2, a.y + a.h / 2], p);
         if (m) plan = commit(plan, m, pick(kinds));
       } else if (what === 'front' || what === 'back' || what === 'window') {
-        const which =
-            what === 'window' ? a.id : what === 'back' && plan.backs?.length && rnd() < 0.5 ? 0 : undefined,
-          at = nearest(plan, places(plan, what, which), p);
-        if (at && !(what === 'back' && which === undefined && plan.backs?.length > 2))
+        // half of the time one that is there already moves, otherwise there is one more
+        const many =
+            what === 'window' ? windows(plan, a.id).length : what === 'back' ? plan.backs?.length : 0,
+          which = many && (rnd() < 0.5 || many > 2) ? 0 : undefined,
+          at = nearest(
+            plan,
+            what === 'window' ? places(plan, what, a.id, which) : places(plan, what, which),
+            p,
+          );
+        if (at) {
           plan = put(plan, what, at, which);
+          if (what === 'window')
+            assert.ok(windows(plan, at.room).length >= many, 'a window is gone because of another one');
+        }
+      } else if (what === 'brick') {
+        const many = windows(plan, a.id).length;
+        if (many) plan = wallUp(plan, a.id, Math.floor(rnd() * many));
+        if (many)
+          assert.ok(windows(plan, a.id).length < Math.max(many, 1), 'a window that cannot be taken out');
+      } else if (what === 'more') {
+        const at = nearest(plan, inner(plan, rnd() < 0.5 ? a.id : undefined), p);
+        if (at) plan = pierce(plan, at);
       } else if (what === 'wall') plan = shift(plan, a.id, pick(SIDES), rnd() < 0.5 ? p[0] : p[1]);
       else if (what === 'door' && plan.doors.length) {
         const d = pick(plan.doors);
@@ -225,7 +273,19 @@ test('3 000 homes with everything moved about stay homes that can exist', () => 
   }
   console.log(JSON.stringify({ ...count, most, moved }));
   assert.ok(moved > 300, 'floors laid out anew');
-  for (const k of ['front', 'back', 'window', 'wall', 'door', 'open', 'remove', 'take', 'floor'])
+  for (const k of [
+    'front',
+    'back',
+    'window',
+    'brick',
+    'more',
+    'wall',
+    'door',
+    'open',
+    'remove',
+    'take',
+    'floor',
+  ])
     assert.ok(count[k] > (k === 'open' ? 20 : 200), k);
 });
 
@@ -296,4 +356,46 @@ test('a room taken out of the middle leaves the floors as they were', () => {
     [1, 2, 2],
   );
   assert.equal(edit(next, 'r4', { kind: 'adult' }).rooms.length, 3);
+});
+
+test('two rooms side by side get a door where the wall was touched, and then another one', () => {
+  let plan = start('office');
+  plan = commit(plan, pull(plan, 'r1', [2.5, 2], [2.5, -3]), 'galley');
+  plan = commit(plan, pull(plan, 'r1', [2.5, 2], [-3, 2]), 'office');
+  plan = commit(plan, pull(plan, 'r3', [-1.5, 2], [-1.5, -3]), 'meet');
+  // the kitchen can only be entered through the meeting room
+  plan = { ...plan, doors: plan.doors.filter((d) => d.b !== 'r2') };
+  const through = inner(plan, 'r4').find((q) => [q.a, q.b].includes('r2'));
+  plan = pierce(plan, { ...through, at: (through.lo + through.hi) / 2 });
+  plan = { ...plan, rooms: plan.rooms.map((r) => ({ ...r, alarm: true, window: false })) };
+  const cook = (p) => night(finish(p), 'r4').find((q) => q.room === 'r2').end,
+    wall1 = inner(plan, 'r1').filter((q) => [q.a, q.b].includes('r2')),
+    at = nearest(plan, wall1, [1.2, 0]);
+  assert.equal(wall1.length, 1);
+  assert.notEqual(cook(plan), 'door');
+  const next = pierce(plan, at);
+  assert.equal(cook(next), 'door');
+  assert.deepEqual([next.doors.at(-1).x, next.doors.at(-1).y, next.doors.at(-1).vert], [1.2, 0, false]);
+  const rest = inner(next, 'r1').filter((q) => [q.a, q.b].includes('r2'));
+  assert.ok(rest.length && rest.every((q) => q.lo >= 2.7 - 1e-9), 'the next one keeps its distance');
+  const two = pierce(next, nearest(next, rest, [4, 0])),
+    moved = slide(two, two.doors.at(-1), [1.2, 0]);
+  assert.ok(Math.abs(moved.x - 1.2) >= 1.5 - 1e-9, 'a door cannot be pulled over another one');
+  assert.deepEqual(shut(two, two.doors.at(-1)), [], 'with two doors neither is the only way in');
+});
+
+test('a room has as many windows as were put in, and a home saved with one still opens', () => {
+  let plan = edit(start(), 'r1', { kind: 'living' });
+  assert.equal(windows(plan, 'r1').length, 1);
+  const first = windows(plan, 'r1')[0];
+  plan = put(plan, 'window', { room: 'r1', side: 'left', at: 1.5 });
+  assert.deepEqual(windows(plan, 'r1'), [first, { side: 'left', at: 1.5 }], 'the one that was there stays');
+  plan = put(plan, 'window', { room: 'r1', side: 'right', at: 1 }, 1);
+  assert.deepEqual(windows(plan, 'r1')[1], { side: 'right', at: 1 });
+  plan = wallUp(plan, 'r1', 0);
+  assert.deepEqual(windows(plan, 'r1'), [{ side: 'right', at: 1 }]);
+  plan = wallUp(plan, 'r1', 0);
+  assert.deepEqual(windows(plan, 'r1'), []);
+  const old = edit(start(), 'r1', { window: true, glass: { side: 'left', at: 1.2 } });
+  assert.deepEqual(windows(old, 'r1'), [{ side: 'left', at: 1.2 }]);
 });

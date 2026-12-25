@@ -10,7 +10,7 @@ A drawn escape plan doesn't answer back. You can mark two ways out of every room
 
 ## What it does
 
-1. **Draw.** Start at the front door and touch the paper flaps: each one unfolds a room. Pull a wall, a door, or a window to where it really is. Add a back door, a fire escape, a balcony, or another floor. Then say who sleeps where, and touch the rooms that have a smoke alarm.
+1. **Draw.** Start at the front door and touch the paper flaps: each one unfolds a room. Pull a wall, a door, or a window to where it really is. Touch a wall to put one more door or window in it. Add a back door, a fire escape, a balcony, or another floor. Then say who sleeps where, and touch the rooms that have a smoke alarm.
 2. **Burn.** Touch any room. The rooms it cuts off fall from the sheet, and the people left behind turn orange.
 3. **Fix.** On Paper suggests one change at a time, starting with the one that stops somebody from being left behind.
 4. **Drill.** Pick a meeting place and lock the phone. The alarm rings, the clock runs, and you touch each name as they arrive.
@@ -58,7 +58,7 @@ The rules are written twice, the second time in a different way and only for the
 - however a home is drawn, and whatever is moved in it afterward, its front door leads outside and every window that counts faces the street
 - the drill file is silent until the right moment, then beeps like a smoke alarm
 
-The browser checks draw homes and a shop with a mouse and with a finger, pull every wall and door, make every wrong move they can think of, walk out of every screen, run whole drills, and print the page on A4 and US Letter.
+The browser checks draw homes and a shop with a mouse and with a finger, pull every wall and door, put new doors and windows in, make every wrong move they can think of, walk out of every screen, come back after a new release, run whole drills, and print the page on A4 and US Letter.
 
 ## The alarm on a locked phone
 
@@ -70,7 +70,7 @@ A locked phone puts a web page to sleep, and its timers sleep too. So the drill 
 | --- | --- |
 | `public/core.js` | The fire rules, and which change helps most |
 | `public/build.js`, `flaps.js` | Drawing a home room by room |
-| `public/move.js` | Moving walls, doors, windows, and ways out |
+| `public/move.js` | Moving and adding doors, windows, and ways out, and pulling walls |
 | `public/draw.js`, `sheet.js` | The plan in ink, and the page for the fridge |
 | `public/scene.js`, `flat.js` | The paper and the fire in WebGL 2, and the flat version for browsers without it |
 | `public/drill.js`, `mend.js` | The night drill, and the words for each change |
@@ -81,6 +81,8 @@ A locked phone puts a web page to sleep, and its timers sleep too. So the drill 
 ## Hosting
 
 The site is plain files, so any web server can host it. This one runs on AWS Amplify, with its settings in [`amplify.jsonc`](amplify.jsonc). The build step runs the tests before every release.
+
+Then `npm run pack` puts the files of this version into a folder named after their contents. Browsers keep files they have seen. Without the folder, somebody who comes back after a release can get the new page with the old code, and the plan never appears.
 
 ## What it can't do
 

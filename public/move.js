@@ -9,8 +9,11 @@ import {
   clamp,
   edit,
   facing,
+  finish,
+  floorOf,
   ground,
   hit,
+  joins,
   leads,
   out,
   only,
@@ -21,6 +24,7 @@ import {
   upright,
   wall,
 } from './build.js';
+import { panes } from './core.js';
 
 const get = (plan, id) => plan.rooms.find((r) => r.id === id),
   HALF = 0.8,
@@ -37,15 +41,16 @@ const cut = (parts, lo, hi) =>
 /** Every stretch of wall where the middle of a thing may stand: { room, side, lo, hi }.
  *  front    the way out from it stays free for good, so no room may stand across it
  *  back     any other way out, number `which` or a new one: a step of free ground, and from there a way to the street
- *  window   of the room `which` */
-export function places(plan, what, which) {
+ *  window   of the room `which`: its window number `but`, or one more */
+export function places(plan, what, which, but) {
   const list = [],
     airs = new Map(),
     half = what === 'window' ? 0.55 : HALF,
     doors = [
       ...(what === 'front' ? [] : [plan.front]),
       ...(plan.backs ?? []).filter((b, i) => what !== 'back' || i !== which),
-    ];
+    ],
+    glass = what === 'window' ? windows(plan, which).filter((w, i) => i !== but) : [];
   for (const r of plan.rooms) {
     const sheet = sheetOf(r);
     if (
@@ -67,6 +72,7 @@ export function places(plan, what, which) {
               d.at - (what === 'window' ? 1.5 : 1.7),
               d.at + (what === 'window' ? 1.5 : 1.7),
             );
+        for (const w of glass) if (w.side === side) parts = cut(parts, w.at - 1.5, w.at + 1.5);
         if (what !== 'window')
           for (const q of rooms) {
             const near = (wall(q, ACROSS[side]).at - W.at) * dir;
@@ -80,21 +86,34 @@ export function places(plan, what, which) {
   }
   return list;
 }
-/** The place nearest to a point, as { room, side, at, far }. */
+/** The place nearest to a point: where in its stretch of wall (`at`), and how far away (`far`). */
 export function nearest(plan, list, p) {
   let best = null;
-  for (const { room, side, lo, hi } of list) {
+  for (const place of list) {
+    const { room, side, lo, hi } = place;
     const at = clamp(Math.round((upright(side) ? p[1] : p[0]) * 10) / 10, lo, hi),
       q = spot(get(plan, room), side, at),
       far = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    if (!best || far < best.far) best = { room, side, at, far };
+    if (!best || far < best.far) best = { ...place, at, far };
   }
   return best;
 }
-/** The home with that thing in its new place. */
+/** The windows of a room as they are drawn, the one that found its own place too. */
+export const windows = (plan, id) =>
+  panes(finish(plan).rooms.find((r) => r.id === id)).map(({ side, at }) => ({ side, at }));
+/** The home without one of them. */
+export function wallUp(plan, id, i) {
+  const glass = windows(plan, id).filter((w, k) => k !== i);
+  return edit(plan, id, glass.length ? { window: true, glass } : { window: false });
+}
+/** The home with that thing in its new place. `which` is its number; without one it is a new thing. */
 export function put(plan, what, { room, side, at }, which, type) {
   if (what === 'front') return { ...plan, front: { room, side, at } };
-  if (what === 'window') return edit(plan, room, { window: true, glass: { side, at } });
+  if (what === 'window') {
+    const glass = windows(plan, room);
+    glass[which ?? glass.length] = { side, at };
+    return edit(plan, room, { window: true, glass });
+  }
   const backs = [...(plan.backs ?? [])];
   backs[which ?? backs.length] = { room, side, at, type: type ?? backs[which]?.type ?? 'door' };
   return { ...plan, backs };
@@ -108,25 +127,54 @@ function shared(a, b, vert) {
       B = wall(b, ACROSS[side]),
       lo = Math.max(A.lo, B.lo) + DOOR,
       hi = Math.min(A.hi, B.hi) - DOOR;
-    if (Math.abs(A.at - B.at) < 0.01 && hi - lo > -E) return { at: A.at, lo, hi: Math.max(lo, hi) };
+    if (Math.abs(A.at - B.at) < 0.01 && hi - lo > -E) return { side, at: A.at, lo, hi: Math.max(lo, hi) };
   }
   return null;
 }
-function fit(plan, d, p = [d.x, d.y]) {
+/** The same door after its wall has moved. */
+function fit(plan, d) {
   const s = shared(get(plan, d.a), get(plan, d.b), d.vert);
   if (!s) return null;
-  const along = clamp(d.vert ? p[1] : p[0], s.lo, s.hi);
+  const along = clamp(d.vert ? d.y : d.x, s.lo, s.hi);
   return { ...d, x: d.vert ? s.at : along, y: d.vert ? along : s.at };
 }
+/** Where a door between two rooms may stand, clear of the other doors between them: { room, side, lo, hi, a, b }. `but` is the door that is being moved. */
+function gaps(plan, a, b, but) {
+  const s = shared(a, b, true) ?? shared(a, b, false);
+  if (!s) return [];
+  let parts = [[s.lo, s.hi]];
+  for (const d of plan.doors)
+    if (d !== but && joins(d, a.id, b.id)) {
+      const v = d.vert ? d.y : d.x;
+      parts = cut(parts, v - 1.5, v + 1.5);
+    }
+  return parts.map(([lo, hi]) => ({ room: a.id, side: s.side, lo, hi, a: a.id, b: b.id }));
+}
+/** Every stretch of an inner wall that can hold one more door: in the whole home, or around the room `id`. */
+export const inner = (plan, id) =>
+  plan.rooms.flatMap((a, i) =>
+    plan.rooms
+      .slice(i + 1)
+      .filter(
+        (b) =>
+          (!id || a.id === id || b.id === id) &&
+          sheetOf(a) === sheetOf(b) &&
+          floorOf(plan, a) === floorOf(plan, b),
+      )
+      .flatMap((b) => gaps(plan, a, b)),
+  );
+/** The home with one more door, in a place that `inner` found. */
+export function pierce(plan, { a, b, room, side, at }) {
+  const [x, y] = spot(get(plan, room), side, at);
+  return { ...plan, doors: [...plan.doors, { a, b, x, y, vert: upright(side) }] };
+}
 /** The door between two rooms, slid along their wall toward a point. */
-export const slide = (plan, d, p) =>
-  (!d.stairs &&
-    fit(
-      plan,
-      d,
-      p.map((v) => Math.round(v * 10) / 10),
-    )) ||
-  d;
+export function slide(plan, d, p) {
+  const to = !d.stairs && nearest(plan, gaps(plan, get(plan, d.a), get(plan, d.b), d), p);
+  if (!to) return d;
+  const [x, y] = spot(get(plan, d.a), to.side, to.at);
+  return { ...d, x, y };
+}
 /** Rooms nobody could get into without this door. */
 export function shut(plan, door) {
   const seen = new Set([plan.front.room]);
@@ -187,6 +235,15 @@ function moved(plan, id, side, to) {
   const next = { ...plan, rooms },
     doors = plan.doors.map((d) => (!d.stairs && (sides.has(d.a) || sides.has(d.b)) ? fit(next, d) : d));
   if (doors.includes(null)) return null;
+  // a shorter wall may no longer hold two doors
+  if (
+    doors.some((d, i) =>
+      doors
+        .slice(i + 1)
+        .some((q) => joins(q, d.a, d.b) && !d.stairs && Math.hypot(q.x - d.x, q.y - d.y) < 1.4),
+    )
+  )
+    return null;
   const keep = (e) => {
     if (!sides.has(e.room)) return e;
     const W = wall(get(next, e.room), e.side);

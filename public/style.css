@@ -262,6 +262,9 @@ body:not([data-mode='burn']) #match {
   stroke-width: 2.5;
   stroke-linejoin: round;
 }
+#flaps .grip .fold {
+  stroke-dasharray: none;
+}
 #flaps .grip:hover .body {
   fill: var(--lit);
 }
@@ -273,6 +276,10 @@ body:not([data-mode='burn']) #match {
 }
 #flaps .frame .body {
   fill: none;
+}
+#flaps .door[data-now='yes'] .body,
+#flaps .frame[data-now='yes'] .body {
+  fill: var(--paper);
 }
 #flaps .door,
 #flaps .frame,

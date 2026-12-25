@@ -5,7 +5,7 @@ export function flat(cv) {
   let W = 1,
     H = 1,
     dpr = 1,
-    eye = [0, 0, 5, 0, 0],
+    eye = null,
     art = null,
     light = false,
     org = [0, 0],
@@ -33,6 +33,7 @@ export function flat(cv) {
       H = innerHeight;
       cv.width = W * dpr;
       cv.height = H * dpr;
+      eye = null;
     },
     tone(work) {
       light = !!work;
@@ -43,7 +44,7 @@ export function flat(cv) {
       size = span;
     },
     look(to, ease = 1) {
-      eye = eye.map((v, i) => v + (to[i] - v) * ease);
+      eye = eye && ease < 1 ? eye.map((v, i) => v + (to[i] - v) * ease) : [...to];
     },
     screen: (x, y) => [X(x), Y(y)],
     project: (x, y) => [(X(x) / W) * 2 - 1, 1 - (Y(y) / H) * 2],

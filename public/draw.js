@@ -1,7 +1,7 @@
 // The plan itself: blue ink on paper, one picture that the sheet is cut from. `layout` decides where things stand, `drawPlan` inks them.
 import { SIDES, wall, spot, open, upright, out } from './build.js';
 import { M } from './scene.js';
-import { exits } from './core.js';
+import { exits, panes } from './core.js';
 /** A home is drawn in ink on white paper. A place of work is a blueprint: the same sheet the other way around. */
 const LOOKS = {
   home: { ink: '#1a2ad0', paper: '#eef3ff', high: '#c9d6ff' },
@@ -496,7 +496,7 @@ export function drawPlan(cv, home, U, { steps = [], left = new Set(), away = nul
   for (const d of home.doors) if (!d.stairs) door(c, home, d, floor);
   for (const r of home.rooms) {
     for (const e of outer(r)) gate(c, r, e, floor(r));
-    if (r.window) pane(c, r, floor(r));
+    for (const w of panes(r)) pane(c, r, w, floor(r));
   }
   for (const r of home.rooms) {
     const at = layout(home, r);
@@ -642,16 +642,16 @@ const gate = (c, r, e, fill) =>
       else for (let x = -0.79; x < 0.9; x += 0.263) line(c, x, 0.35, x, 0.45);
     }
   });
-const pane = (c, r, fill) =>
-  onWall(c, r, r.window, () => {
-    const L = Math.min(r.window.half ? r.window.half * 2 : 1.9, 2);
+const pane = (c, r, w, fill) =>
+  onWall(c, r, w, () => {
+    const L = Math.min(w.half ? w.half * 2 : 1.9, 2);
     c.fillStyle = fill;
     c.fillRect(-L / 2, -0.2, L, 0.4);
     c.lineCap = 'butt';
     c.lineWidth = 0.05;
     c.strokeRect(-L / 2, -0.16, L, 0.32);
     line(c, -L / 2, 0, L / 2, 0);
-    if (r.ladder) {
+    if (r.ladder && w === panes(r)[0]) {
       c.lineCap = 'round';
       c.lineWidth = 0.07;
       line(c, -0.24, 0.1, -0.24, 0.46);

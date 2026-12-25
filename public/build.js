@@ -279,12 +279,16 @@ const doorAt = (a, b, side, at) => {
   const [x, y] = spot(a, side, at);
   return { a: a.id, b: b.id, x, y, vert: upright(side) };
 };
+/** Is this a door between these two rooms? */
+export const joins = (d, a, b) => !d.stairs && ((d.a === a && d.b === b) || (d.a === b && d.b === a));
 /** Makes the pull real. */
 export function commit(plan, made, kind) {
   if (made.type === 'door') {
-    const same = (d) =>
-      (d.a === made.door.a && d.b === made.door.b) || (d.a === made.door.b && d.b === made.door.a);
-    return { ...plan, doors: [...plan.doors.filter((d) => !same(d)), made.door] };
+    // the finger went through this wall: of the doors that are in it already, the nearest one moves there
+    const n = made.door,
+      far = (d) => Math.hypot(d.x - n.x, d.y - n.y),
+      old = plan.doors.filter((d) => joins(d, n.a, n.b)).sort((a, b) => far(a) - far(b))[0];
+    return { ...plan, doors: [...plan.doors.filter((d) => d !== old), n] };
   }
   const a = plan.rooms.find((r) => r.id === made.from),
     room = {
@@ -374,7 +378,9 @@ function carry(plan, sheet, dx, dy) {
   return {
     ...plan,
     rooms: plan.rooms.map((r) =>
-      on.has(r.id) ? { ...r, x: r.x + dx, y: r.y + dy, ...(r.glass && { glass: along(r.glass) }) } : r,
+      on.has(r.id)
+        ? { ...r, x: r.x + dx, y: r.y + dy, ...(r.glass && { glass: [r.glass].flat().map(along) }) }
+        : r,
     ),
     doors: plan.doors.map((d) => (!d.stairs && on.has(d.a) ? { ...d, x: d.x + dx, y: d.y + dy } : d)),
     front: on.has(plan.front.room) ? along(plan.front) : plan.front,
@@ -578,12 +584,15 @@ function outside(rooms, r, taken, need, air) {
   return best;
 }
 
-/** The window where somebody put it, if there is still a wall to the street for it. */
-function glazed(rooms, r, taken, air) {
-  const { side, at } = r.glass,
-    [a, b] = facing(rooms, r, side, air).find(([m, n]) => at > m && at < n) ?? [0, 0],
-    lo = Math.max(a, ...taken.filter((t) => t.side === side && t.at < at).map((t) => t.at + t.half)),
-    hi = Math.min(b, ...taken.filter((t) => t.side === side && t.at >= at).map((t) => t.at - t.half)),
+/** The window where somebody put it, if there is still a wall to the street for it. Two in one wall share the space between them. */
+function glazed(rooms, r, { side, at }, taken, air, others = []) {
+  const [a, b] = facing(rooms, r, side, air).find(([m, n]) => at > m && at < n) ?? [0, 0],
+    near = [
+      ...taken.filter((t) => t.side === side).map((t) => [t.at, t.half]),
+      ...others.filter((t) => t.side === side).map((t) => [t.at, Math.abs(t.at - at) / 2]),
+    ],
+    lo = Math.max(a, ...near.filter(([v]) => v < at).map(([v, w]) => v + w)),
+    hi = Math.min(b, ...near.filter(([v]) => v >= at).map(([v, w]) => v - w)),
     half = Math.min(1, at - lo - 0.12, hi - at - 0.12);
   return half >= 0.38 ? { side, at, len: hi - lo, half } : null;
 }
@@ -646,8 +655,23 @@ export function finish(plan) {
     if (shut.length) q.shut = shut;
     if (balcony) q.balcony = balcony;
     if (r.window ?? (!!K.window && sheetOf(r) >= 0)) {
-      const o = (r.glass && glazed(near, r, taken, air)) ?? outside(near, r, taken, 1, air);
-      if (o) q.window = o;
+      const put = [r.glass ?? []].flat(),
+        all = put
+          .map((g) =>
+            glazed(
+              near,
+              r,
+              g,
+              taken,
+              air,
+              put.filter((o) => o !== g),
+            ),
+          )
+          .filter(Boolean),
+        first = all[0] ?? outside(near, r, taken, 1, air);
+      // for a way out any window will do; the others are there to be drawn
+      if (first) q.window = first;
+      if (all.length > 1) q.windows = all;
     }
     for (const who of K.sleep ?? []) {
       const i = (count[who] = (count[who] ?? -1) + 1);
@@ -726,6 +750,7 @@ export function arrange(home, { asp, gap = 1.8, gain = 1 }) {
         x: r.x + dx,
         y: r.y + dy,
         window: move(r, r.window),
+        windows: r.windows?.map((e) => move(r, e)),
         balcony: move(r, r.balcony),
         shut: r.shut?.map((e) => move(r, e)),
         exits: ways,

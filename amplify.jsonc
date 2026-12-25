@@ -2,9 +2,10 @@
   // The address of the site starts with this name.
   "name": "on-paper",
   "deploy": {
-    // Nothing to install and nothing to compile. The rules are checked before every release.
+    // Nothing to install and nothing to compile. The rules are checked before every release,
+    // and every version gets a folder of its own, so that old and new files never mix.
     "install": "true",
-    "build": "npm test",
-    "output_directory": "public"
+    "build": "npm test && npm run pack",
+    "output_directory": "dist"
   }
 }

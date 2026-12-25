@@ -43,6 +43,8 @@ export function route(home, from, ok, gone = new Set()) {
 }
 /** A window counts as a second way out on the ground floor, or on the next two floors with an escape ladder. */
 export const windowWorks = (r) => (!!r.window && r.floor <= 1) || (!!look(r) && r.floor <= 3 && !!r.ladder);
+/** Every window of a room; the first one is the way out. */
+export const panes = (r) => r.windows ?? (r.window ? [r.window] : []);
 /** Where somebody who cannot get out can be seen and heard: a balcony, or a window. */
 export const look = (r) => r.balcony ?? r.window;
 

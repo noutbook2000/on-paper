@@ -4,10 +4,12 @@ import { fileURLToPath } from 'node:url';
 
 const GROUPS = [
   ['novice', 'font'],
+  ['again'],
   ['change', 'hidden', 'odd'],
   ['exit', 'touch'],
   ['drill', 'walk'],
   ['mend', 'print', 'apart'],
+  ['put'],
 ];
 const asked = process.argv.slice(2);
 const run = (name) =>

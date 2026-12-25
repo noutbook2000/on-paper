@@ -1,6 +1,6 @@
 // Paper flaps around the plan, like the tabs of a cut-out model: one on every stretch of wall where another room could unfold.
 // `places` finds them, `flaps` draws them over the sheet and tells which one was taken.
-import { SIDES, open, pull, spot } from './build.js';
+import { SIDES, only, open, pull, sheetOf, spot, upright, wall } from './build.js';
 import { M, wave } from './scene.js';
 
 const DEEP = 0.7,
@@ -31,9 +31,10 @@ export function places(plan) {
     return made?.type === 'room' && made.side === side ? { room: r.id, side, at, half, box, made } : null;
   };
   for (const r of plan.rooms) {
+    const { rooms } = only(plan, sheetOf(r));
     for (const side of SIDES) {
       if (r.id === plan.front.room && side === plan.front.side) continue;
-      for (const [lo, hi] of open(plan.rooms, r, side)) {
+      for (const [lo, hi] of open(rooms, r, side)) {
         const length = hi - lo;
         if (length < SHORT) continue;
         const two = length >= LONG,
@@ -55,6 +56,31 @@ export function places(plan) {
   return found;
 }
 
+/** A grip on each wall of a room, in the part of the wall that is farthest from a door. */
+export function grips(plan, r) {
+  const taken = [
+    ...plan.doors.filter((d) => !d.stairs).map((d) => [d.x, d.y]),
+    ...[plan.front, ...(plan.backs ?? [])].map((e) =>
+      spot(
+        plan.rooms.find((q) => q.id === e.room),
+        e.side,
+        e.at,
+      ),
+    ),
+  ];
+  return SIDES.map((side) => {
+    const { lo, hi } = wall(r, side),
+      best = [0.5, 0.26, 0.74]
+        .map((k) => lo + (hi - lo) * k)
+        .map((at) => [
+          at,
+          Math.min(1.2, ...taken.map((t) => Math.hypot(...spot(r, side, at).map((v, i) => v - t[i])))),
+        ])
+        .sort((a, b) => b[1] - a[1])[0];
+    return { what: 'wall', room: r.id, side, at: best[0], half: Math.min(0.6, (hi - lo) * 0.24) };
+  });
+}
+
 const svg = (tag, parent, cls) => {
   const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
   if (cls) el.setAttribute('class', cls);
@@ -63,30 +89,33 @@ const svg = (tag, parent, cls) => {
 };
 const path = (points) => 'M' + points.map((p) => p.map((v) => v.toFixed(1)).join(' ')).join('L') + 'Z';
 
-/** Draws the flaps and the dashed doors over the sheet. `take(flap, event)` runs when one is touched. */
-export function flaps(view, { take, toggle }) {
+/** Draws everything on the plan that a finger can take hold of: the flaps, the doors, the ways out, the windows and the walls. `take(flap, event)` runs when a flap is touched, `grab(item, event)` for all the rest. */
+export function flaps(view, { take, grab }) {
   const root = svg('svg', document.body);
   root.id = 'flaps';
   root.setAttribute('aria-hidden', 'true');
   document.getElementById('sheet').after(root);
   let drawn = [],
-    source = null,
+    source = [],
     jolt = -1e9;
 
-  const rebuild = (items, kind) => {
+  const KIND = { wall: 'grip', way: 'mat', window: 'frame', door: 'door', rail: 'rail' };
+  const rebuild = (items) => {
     root.replaceChildren();
     drawn = items.map((item) => {
-      const g = svg('g', root, kind),
+      const kind = KIND[item.what] ?? 'flap',
+        g = svg('g', root, kind),
         hit = svg('path', g, 'hit'),
         body = svg('path', g, 'body'),
         fold = svg('path', g, 'fold');
-      const flap = { item, g, hit, body, fold, over: 0, hot: false };
+      const flap = { item, kind, g, hit, body, fold, over: 0, hot: false };
+      if (kind === 'rail') return flap;
       g.addEventListener('pointerenter', (e) => (flap.hot = e.pointerType === 'mouse'));
       g.addEventListener('pointerleave', () => (flap.hot = false));
       g.addEventListener('pointerdown', (e) => {
         if (e.button) return;
         e.preventDefault();
-        kind === 'flap' ? take(item, e) : toggle(item);
+        (kind === 'flap' ? take : grab)(item, e);
       });
       return flap;
     });
@@ -156,6 +185,61 @@ export function flaps(view, { take, toggle }) {
     f.g.dataset.on = on ? 'yes' : 'no';
   }
 
+  /** A block lying along a wall, from `lo` to `hi` and from `near` to `far` outward. */
+  const block = (r, side, lo, hi, near, far) =>
+    path([
+      point(r, side, lo, near),
+      point(r, side, hi, near),
+      point(r, side, hi, far),
+      point(r, side, lo, far),
+    ]);
+  /** How many pixels one unit of a wall takes on the screen. */
+  const scale = (r, side, at) => {
+    const a = point(r, side, at, 0),
+      b = point(r, side, at + 1, 0);
+    return Math.hypot(a[0] - b[0], a[1] - b[1]);
+  };
+  function drawGrip(f, now, still) {
+    const { r, side, at, half } = f.item,
+      unit = scale(r, side, at),
+      L = Math.max(half, 15 / unit),
+      T = Math.max(0.17, 5.5 / unit),
+      off = still ? 0 : 0.13 * Math.sin(now / 330);
+    f.over += ((f.hot ? 1 : 0) - f.over) * 0.2;
+    f.body.setAttribute('d', block(r, side, at - L, at + L, off - T, off + T));
+    const wide = Math.max(L + 0.2, 26 / unit),
+      deep = Math.max(0.55, 24 / unit);
+    f.hit.setAttribute('d', block(r, side, at - wide, at + wide, -deep, deep));
+    f.g.dataset.side = upright(side) ? 'x' : 'y';
+  }
+  /** The mat in front of a way out: this is what you pull. */
+  function drawMat(f, now, still) {
+    const { r, side, at, on } = f.item,
+      unit = scale(r, side, at),
+      half = Math.max(0.8, 19 / unit),
+      deep = Math.max(0.62, 15 / unit),
+      lift = still || !on ? 0 : 0.1 * Math.max(0, Math.sin(now / 420));
+    f.body.setAttribute('d', block(r, side, at - half, at + half, M + 0.06 + lift, M + 0.06 + lift + deep));
+    f.hit.setAttribute(
+      'd',
+      block(r, side, at - Math.max(half, 26 / unit), at + Math.max(half, 26 / unit), -0.5, M + deep + 0.35),
+    );
+    f.g.dataset.on = on ? 'yes' : 'no';
+  }
+  function drawFrame(f) {
+    const { r, side, at, half } = f.item,
+      unit = scale(r, side, at),
+      T = Math.max(0.34, 9 / unit);
+    f.body.setAttribute('d', block(r, side, at - half - 0.12, at + half + 0.12, -T, T));
+    const wide = Math.max(half + 0.15, 24 / unit),
+      deep = Math.max(0.6, 24 / unit);
+    f.hit.setAttribute('d', block(r, side, at - wide, at + wide, -deep, deep));
+  }
+  function drawRail(f) {
+    const { r, side, lo, hi } = f.item;
+    f.fold.setAttribute('d', path([point(r, side, lo, 0), point(r, side, hi, 0)]));
+  }
+
   return {
     /** Every flap jumps: the answer to a touch that could not do anything. */
     nudge() {
@@ -164,19 +248,23 @@ export function flaps(view, { take, toggle }) {
     get list() {
       return drawn.map((f) => f.item);
     },
-    draw({ plan, doors, mode, held, current, now, still }) {
-      const wanted = mode === 'build' ? plan : mode === 'doors' ? doors : null;
-      if (wanted !== source) {
+    /** `items` are the things to take hold of on this screen; without them the flaps are shown. */
+    draw({ plan, mode, items, level, held, current, now, still }) {
+      const wanted = [mode === 'build' || items ? plan : null, mode, items, level];
+      if (wanted.some((v, i) => v !== source[i])) {
         source = wanted;
-        rebuild(
-          mode === 'build' ? places(plan) : mode === 'doors' ? doors : [],
-          mode === 'build' ? 'flap' : 'door',
-        );
+        const here = (f) => level == null || sheetOf(plan.rooms.find((r) => r.id === f.room)) === level;
+        rebuild(items ?? (mode === 'build' ? places(plan).filter(here) : []));
       }
       root.style.opacity = held ? 0.25 : 1;
-      if (mode === 'build')
-        drawn.forEach((f, i) => drawFlap(f, i, plan.rooms, now, still, !current || f.item.room === current));
-      if (mode === 'doors') drawn.forEach((f) => drawDoor(f, now, still));
+      drawn.forEach((f, i) => {
+        if (f.kind === 'flap') drawFlap(f, i, plan.rooms, now, still, !current || f.item.room === current);
+        else if (f.kind === 'door') drawDoor(f, now, still);
+        else if (f.kind === 'grip') drawGrip(f, now, still);
+        else if (f.kind === 'mat') drawMat(f, now, still);
+        else if (f.kind === 'frame') drawFrame(f);
+        else drawRail(f);
+      });
     },
   };
 }

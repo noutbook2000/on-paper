@@ -1,6 +1,6 @@
 // The night drill: the sound, which room "burns", and the words. No clocks and no page in here.
 import { night, deadly, room, BEHIND } from './core.js';
-import { list, cap } from './mend.js';
+import { list, cap, crowd, where, GATE, gateOf } from './mend.js';
 
 export const RATE = 8000,
   GONE = 120; // after two minutes the sheet is gone: fire services give one to two minutes after the alarm
@@ -41,12 +41,12 @@ export function sound(delay, length = 240) {
   return out;
 }
 
-/** The room that "burns" in drill number `n`: never one that leaves somebody behind. The first drill is an easy one, then every other drill closes the front door to somebody. */
+/** The room that "burns" in drill number `n`: never one that leaves somebody behind. The first drill is an easy one, then in every other drill somebody has to go another way than the front door. */
 export function choose(home, n = 0) {
   const bad = new Set(deadly(home)),
     ok = home.rooms
       .filter((r) => !bad.has(r.id))
-      .map((r) => ({ id: r.id, ends: night(home, r.id).map((p) => p.end) }));
+      .map((r) => ({ id: r.id, ends: night(home, r.id).map((p) => (p.gate?.back ? 'other' : p.end)) }));
   if (!ok.length || !home.people.length) return null;
   const easy = ok.filter((r) => r.ends.every((e) => e === 'door')),
     hard = ok
@@ -62,22 +62,42 @@ const at = {
     box: 'at the mailbox',
     door: 'at the neighbor’s door',
   },
-  you = (p) => (p.name === 'You' ? 'you' : p.name);
+  you = (p) => (p.tag ? `the ${p.tag.toLowerCase()}` : p.name === 'You' ? 'you' : p.name);
 /** Who goes where, short enough to read while a siren rings. Nobody climbs in a drill. */
 export function orders(home, fire, meet) {
-  const by = {};
-  for (const p of night(home, fire)) (by[p.end] ??= []).push(you(p));
+  const by = {},
+    who = (l) => cap(crowd(home, l).text);
+  for (const p of night(home, fire))
+    (by[p.end === 'door' ? (gateOf(p) === 'escape' ? 'climb' : gateOf(p)) : p.end] ??= []).push(p);
   const all = home.people.length,
-    one = (l) => l.length === 1 && l[0] !== 'you',
     out = [];
-  if (by.run) out.push(`${cap(list(by.run))}: it starts in your room, run.`);
-  if (by.fetch) out.push(`Fetch ${list(by.fetch)} first.`);
-  if (by.door)
+  if (home.work) {
+    // short lines: which rooms go where
+    const line = (t, l) => l && out.push(`${t}: ${where(l)}.`);
+    if (by.run) out.push(`${cap(where(by.run))}: it starts with you, run and call out.`);
+    line('Front door', by.front);
+    line('Back door', by.door);
+    line('Balcony', by.balcony);
+    line('To the fire escape, but don’t climb', by.climb);
+    line('To the window, but don’t climb', by.window);
+    line('Shut the door and wave', by.wait);
+    return `<i>${room(home, fire).the} is burning.</i> ${out.join(' ')} Meet ${at[meet]}.`;
+  }
+  if (by.run) out.push(`${who(by.run)}: it starts in your room, run.`);
+  if (by.fetch) out.push(`Fetch ${crowd(home, by.fetch).text} first.`);
+  for (const k of ['front', 'door', 'balcony'])
+    if (by[k])
+      out.push(
+        by[k].length === all
+          ? `Everyone out by ${GATE[k]}.`
+          : `${who(by[k])}: ${GATE[k].replace('the ', '')}.`,
+      );
+  if (by.climb) out.push(`${who(by.climb)}: go to the fire escape, don’t climb, then walk around.`);
+  if (by.window) out.push(`${who(by.window)}: touch the window, don’t climb, then walk around.`);
+  if (by.wait)
     out.push(
-      by.door.length === all ? 'Everyone out by the front door.' : `${cap(list(by.door))}: front door.`,
+      `${who(by.wait)}: shut the door and wave from the ${home.rooms.some((r) => r.balcony) ? 'balcony or window' : 'window'}.`,
     );
-  if (by.window) out.push(`${cap(list(by.window))}: touch the window, don’t climb, then walk around.`);
-  if (by.wait) out.push(`${cap(list(by.wait))}: shut the door and wave from the window.`);
   return `<i>${room(home, fire).the} is burning.</i> ${out.join(' ')} Meet ${at[meet]}.`;
 }
 export const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -112,7 +132,8 @@ export function outcome(home, out, before, woken = []) {
         : `${spoken(Math.abs(before - total))} ${total < before ? 'faster' : 'slower'} than last time.`,
     );
   const deep = home.people.filter((p) => woken.includes(p.id)).map(you);
-  if (deep.length)
+  if (deep.length && home.work) more.push(`<i>Decide now who checks ${list(deep)}.</i>`);
+  else if (deep.length)
     more.push(
       `<i>Decide now who wakes ${list(deep)}.</i> Alarms with a low tone (520 Hz) wake heavy sleepers better.`,
     );
@@ -124,9 +145,10 @@ export function outcome(home, out, before, woken = []) {
   };
 }
 
-const ink = 'fill="none" stroke="#1a2ad0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"',
+const ink =
+    'fill="none" stroke="var(--line, #1a2ad0)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"',
   scrap = (d) =>
-    `<svg viewBox="0 0 100 120"><path d="M3 5 96 2 98 116 5 118Z" fill="#eef3ff"/><g ${ink}>${d}</g></svg>`;
+    `<svg viewBox="0 0 100 120"><path d="M3 5 96 2 98 116 5 118Z" fill="var(--scrap, #eef3ff)"/><g ${ink}>${d}</g></svg>`;
 /** The meeting place, drawn on a scrap of the same paper. */
 export const PLACE = {
   lamp: scrap(
@@ -139,6 +161,6 @@ export const PLACE = {
     '<path d="M50 104V66M38 104H62M22 66V44c0-16 24-16 24 0V66ZM34 32H66c14 0 14 10 14 14V66H46M80 40V24H70"/>',
   ),
   door: scrap(
-    '<path d="M28 104V18H72V104M18 104H82"/><circle cx="62" cy="62" r="2.5" fill="#1a2ad0"/><path d="M40 32H60V48H40Z"/>',
+    '<path d="M28 104V18H72V104M18 104H82"/><circle cx="62" cy="62" r="2.5" fill="var(--line, #1a2ad0)"/><path d="M40 32H60V48H40Z"/>',
   ),
 };

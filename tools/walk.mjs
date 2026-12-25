@@ -108,7 +108,9 @@ await Promise.all(
       await snap('home');
       await press('That’s my home');
       await snap('doors');
-      if (/door missing/.test((await pg.eval('paper.state()')).say)) await press('No, that’s all of them');
+      await press('That’s right');
+      await snap('ways');
+      await press('No, only the front door');
       await snap('windows');
       await press('That’s right');
       await snap('alarms');

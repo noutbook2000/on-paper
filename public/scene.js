@@ -30,7 +30,7 @@ void main(){ vec4 r = rooms[me]; p = mix(r.xy - ${M}, r.zw + ${M}, a); vec3 v = 
   if (shade) { float lift = max(v.z + 3.4, 0.); v = vec3(v.x + lift*.16, v.y - lift*.2, -3.4); } w = v; gl_Position = cam*vec4(v,1.); }`;
 const SHEET_F =
   HEAD +
-  `in vec2 p; in vec3 w; uniform sampler2D plan; uniform vec2 org, size; uniform float dim, edge, seam, heat, scorch; uniform bool shade; out vec4 o;
+  `in vec2 p; in vec3 w; uniform sampler2D plan; uniform vec2 org, size; uniform float dim, edge, seam, heat, scorch, light; uniform bool shade; out vec4 o;
 void main(){ vec4 r = rooms[me]; vec2 q = abs(p-(r.xy+r.zw)*.5) - (r.zw-r.xy)*.5; if (max(q.x,q.y) > ${M}) discard;
   float mine = sd(p, r), rim = 9.; if (mine > -.08) for (int i=0;i<total;i++) if (i != me) { float d = sd(p, rooms[i]); if (d < mine - .006) discard; if (tag[i].x != tag[me].x) rim = min(rim, d); }
   float b = burn(p); if (b < 0.) discard; if (shade) { o = vec4(1.); return; }
@@ -40,12 +40,12 @@ void main(){ vec4 r = rooms[me]; vec2 q = abs(p-(r.xy+r.zw)*.5) - (r.zw-r.xy)*.5
   if (scorch > 0.) { float x = 1. - clamp(-mine/(.5*min(r.z-r.x, r.w-r.y)), 0., 1.), k = scorch*1.62 - .3 - 1.05*x*x - (fb(p*1.05+4.)-.45)*1.1 - (fb(p*4.2)-.45)*.4; c = mix(c, c*vec3(.95,.8,.55), smoothstep(.0,.35,k)); c = mix(c, c*vec3(.74,.5,.32), smoothstep(.3,.75,k)); c = mix(c, c*vec3(.5,.42,.42), smoothstep(.8,1.25,k)); }
   float t = b + (n(p*11.)-.5)*.1; c = mix(c, c*vec3(.86,.62,.36), smoothstep(1.05,.2,t)*.85); c = mix(c, vec3(.17,.075,.03), smoothstep(.36,.1,t)); c = mix(c, vec3(.035,.02,.03), smoothstep(.15,.03,t));
   float g = .55 + .45*n(p*7. + vec2(time*1.3, -time*.9)); c += heat*g*(vec3(1.9,.62,.07)*smoothstep(.085,.0,b) + vec3(1.,.32,.03)*.55*smoothstep(.42,.0,b));
-  float person = smoothstep(.25,.6,ink.r - ink.b); c = mix(c, c*vec3(.30,.36,.72), mix(dim, edge, smoothstep(-.02,.02,mine))*(1.-person)); o = vec4(mix(c, vec3(1.,.48,.1), person*.9),1.); }`;
+  float person = smoothstep(.25,.6,ink.r - ink.b); c = mix(c, light > .5 ? mix(c, vec3(.80,.85,.99), .74) : c*vec3(.30,.36,.72), mix(dim, edge, smoothstep(-.02,.02,mine))*(1.-person)); o = vec4(mix(c, vec3(1.,.48,.1), person*.9),1.); }`;
 const FLAT_V = `#version 300 es
 in vec2 a; out vec2 u; void main(){ u = a*2.-1.; gl_Position = vec4(u,.9999,1.); }`;
 const TABLE_F = `#version 300 es
-precision highp float; in vec2 u; uniform vec2 at; uniform float heat, asp; out vec4 o; void main(){ vec2 q = (u-at)*vec2(asp,1.);
-  vec3 c = mix(vec3(.095,.14,.72), vec3(.05,.07,.46), smoothstep(.1,1.9,length(q))); o = vec4(mix(c, vec3(.93,.29,.02), min(.92, heat*1.15*exp(-dot(q,q)*4.5))),1.); }`;
+precision highp float; in vec2 u; uniform vec2 at; uniform float heat, asp, light; out vec4 o; void main(){ vec2 q = (u-at)*vec2(asp,1.);
+  vec3 c = light > .5 ? mix(vec3(.93,.95,1.), vec3(.79,.84,.985), smoothstep(.1,1.9,length(q))) : mix(vec3(.095,.14,.72), vec3(.05,.07,.46), smoothstep(.1,1.9,length(q))); o = vec4(mix(c, vec3(.93,.29,.02), min(.92, heat*1.15*exp(-dot(q,q)*4.5))),1.); }`;
 const BLUR_F = `#version 300 es
 precision highp float; in vec2 u; uniform sampler2D src; uniform vec2 dir; uniform vec4 ink; out vec4 o; void main(){ vec2 t = u*.5+.5; float s = 0., k = 0.; for (int i=-7;i<=7;i++) { float g = exp(-float(i*i)/22.); s += g*texture(src, t + dir*float(i)).r; k += g; } s /= k; o = ink.a > 0. ? vec4(ink.rgb, ink.a*s) : vec4(s); }`;
 const SPARK_V = `#version 300 es
@@ -124,6 +124,7 @@ export function scene(cv) {
     size = [1, 1],
     cam = new Float32Array(16),
     eye = null,
+    light = 0,
     sparks = [];
 
   const api = {
@@ -163,6 +164,10 @@ export function scene(cv) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       eye = null;
     },
+    /** A dark table for a white sheet, a light one for a blueprint. */
+    tone(work) {
+      light = work ? 1 : 0;
+    },
     /** The drawn plan, and which part of the home it shows. */
     print(art, from, span) {
       org = from;
@@ -191,8 +196,28 @@ export function scene(cv) {
         s = Math.sin(tilt),
         c = Math.cos(tilt),
         sy = Math.sin(yaw),
-        cy = Math.cos(yaw);
-      const P = new Float32Array([f / asp, 0, 0, 0, 0, f, 0, 0, -sx, -oy, -1.02, -1, 0, 0, -2, 0]),
+        cy = Math.cos(yaw),
+        // a wide home is seen from far away: the picture has to reach that far
+        near = Math.max(1, dist * f * 0.2),
+        far = dist * f * 2 + 40;
+      const P = new Float32Array([
+          f / asp,
+          0,
+          0,
+          0,
+          0,
+          f,
+          0,
+          0,
+          -sx,
+          -oy,
+          -(far + near) / (far - near),
+          -1,
+          0,
+          0,
+          (-2 * far * near) / (far - near),
+          0,
+        ]),
         Rx = new Float32Array([1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]),
         Rz = new Float32Array([cy, sy, 0, 0, -sy, cy, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
         T = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -dist * f, 1]);
@@ -254,6 +279,7 @@ export function scene(cv) {
         gl.uniform2f(u.size, ...size);
         gl.uniform1f(u.front, front);
         gl.uniform1f(u.heat, heat);
+        gl.uniform1f(u.light, light);
         gl.uniform1f(u.time, time);
         gl.uniform2f(u.origin, ...origin);
         gl.bindTexture(gl.TEXTURE_2D, plan);
@@ -297,11 +323,12 @@ export function scene(cv) {
       gl.bindVertexArray(quad);
       gl.uniform2f(table.u.at, ...api.project(...(front ? origin : [eye[0], eye[1]])));
       gl.uniform1f(table.u.heat, heat);
+      gl.uniform1f(table.u.light, light);
       gl.uniform1f(table.u.asp, W / H);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      wash(soft[1].t, null, 0, (k * dpr) / 2 / sh, [0.015, 0.02, 0.17, 0.56]);
+      wash(soft[1].t, null, 0, (k * dpr) / 2 / sh, [0.015, 0.02, 0.17, light ? 0.34 : 0.56]);
       gl.disable(gl.BLEND);
       gl.enable(gl.DEPTH_TEST);
       gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -327,7 +354,7 @@ export function scene(cv) {
           gl.DYNAMIC_DRAW,
         );
         gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+        gl.blendFunc(gl.SRC_ALPHA, light ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
         gl.drawArrays(gl.POINTS, 0, sparks.length);
       }
     },

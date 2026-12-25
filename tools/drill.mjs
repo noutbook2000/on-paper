@@ -64,9 +64,16 @@ await Promise.all(
               clickCount: 1,
             });
       const press = async (text) => {
-        const p = await pg.eval(
-          `(()=>{const b=[...document.querySelectorAll('main button')].find(b=>b.textContent.startsWith(${JSON.stringify(text)}));if(!b)return null;const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===b]})()`,
-        );
+        const look = () =>
+          pg.eval(
+            `(()=>{const b=[...document.querySelectorAll('main button')].find(b=>b.textContent.startsWith(${JSON.stringify(text)}));if(!b)return null;const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===b]})()`,
+          );
+        // a busy computer draws late
+        let p = await look();
+        for (let k = 0; k < 20 && !p?.[2]; k++) {
+          await sleep(150);
+          p = await look();
+        }
         if (!p?.[2]) return fail('no button', text, p, JSON.stringify(await st()));
         await ptr('down', p[0], p[1]);
         await ptr('up', p[0], p[1]);

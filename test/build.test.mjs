@@ -1,6 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { start, pull, commit, finish, remove, edit, open, wall, KINDS, floorOf } from '../public/build.js';
+import {
+  start,
+  pull,
+  commit,
+  finish,
+  remove,
+  open,
+  wall,
+  KINDS,
+  WORK,
+  PLACES,
+  storey,
+  floorOf,
+} from '../public/build.js';
+import { places, put } from '../public/move.js';
 import { night, route } from '../public/core.js';
 import { layout } from '../public/draw.js';
 let seed = 3;
@@ -88,7 +102,7 @@ test('4 000 homes made of wild drags stay sound', () => {
         L = 0.3 + rnd() * 9;
       const p = [p0[0] + Math.cos(ang) * L, p0[1] + Math.sin(ang) * L],
         m = pull(plan, a.id, p0, p);
-      if (roomy(plan, a, p0, p)) {
+      if (!plan.backs?.length && roomy(plan, a, p0, p)) {
         fair++;
         if (!m) denied++;
       }
@@ -99,7 +113,10 @@ test('4 000 homes made of wild drags stay sound', () => {
       m.type === 'room' ? rooms++ : doors++;
       plan = commit(plan, m, rnd() < 0.6 ? pick(kinds) : undefined);
       if (rnd() < 0.08) plan = remove(plan, pick(plan.rooms).id);
-      if (rnd() < 0.1) plan = edit(plan, pick(plan.rooms).id, { back: true });
+      if (rnd() < 0.1) {
+        const at = pick(places(plan, 'back'));
+        if (at) plan = put(plan, 'back', { ...at, at: (at.lo + at.hi) / 2 });
+      }
     }
     sound(plan);
     biggest = Math.max(biggest, plan.rooms.length);
@@ -136,14 +153,27 @@ test('names, beds and alarms never sit on a doorway or on each other', () => {
   let all = 0,
     tight = 0,
     tightBig = 0;
-  for (let k = 0; k < 1200; k++) {
-    let plan = start();
+  for (let k = 0; k < 2400; k++) {
+    // every second one is a shop, a café or an office; stairs, back doors and balconies need their space too
+    const work = k % 2 ? pick(Object.keys(PLACES)) : undefined,
+      some = work ? Object.keys(WORK) : kinds;
+    let plan = start(work);
     for (let i = 0; i < 9; i++) {
       const a = pick(plan.rooms),
         p0 = [a.x + a.w * rnd(), a.y + a.h * rnd()],
         ang = rnd() * 6.283,
         m = pull(plan, a.id, p0, [p0[0] + Math.cos(ang) * 4, p0[1] + Math.sin(ang) * 4]);
-      if (m) plan = commit(plan, m, rnd() < 0.5 ? pick(kinds) : undefined);
+      if (m) plan = commit(plan, m, rnd() < 0.5 ? pick(some) : undefined);
+      if (rnd() < 0.06) plan = storey(plan, a.id, rnd() < 0.8 ? 1 : -1) ?? plan;
+      const at = rnd() < 0.08 && pick(places(plan, 'back'));
+      if (at)
+        plan = put(
+          plan,
+          'back',
+          { ...at, at: (at.lo + at.hi) / 2 },
+          undefined,
+          pick(['door', 'escape', 'balcony']),
+        );
     }
     plan = { ...plan, rooms: plan.rooms.map((r) => ({ ...r, alarm: rnd() < 0.5 })) };
     const h = finish(plan);
@@ -159,7 +189,7 @@ test('names, beds and alarms never sit on a doorway or on each other', () => {
         l.clear.every((q) => !hit(l.at, q)),
         'name on a doorway',
       );
-      if (r.kind === 'stairs') continue;
+      if (r.kind === 'stairs' || r.kind === 'flight') continue;
       const box = l.things.map((t) => t.slice(1, 5));
       for (const b of box) {
         assert.ok(!hit(l.at, b), 'name on furniture');

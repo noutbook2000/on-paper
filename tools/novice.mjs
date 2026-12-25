@@ -170,18 +170,28 @@ async function visit([how, w, h, dpr, port, query = '', what = 'family']) {
     // the questions
     await press('That’s my home');
     await sleep(500);
-    if (/door missing/.test((await state()).say)) {
-      await snap('doors');
-      await tidy('doors');
-      const count = (await plan()).doors.length,
-        door = (await page.eval('paper.flaps()'))[0].at;
-      await tap(door);
+    await expect('doors', { say: /Are the doors right/ });
+    await snap('doors');
+    await tidy('doors');
+    const doors = (await page.eval('paper.items()')).filter((i) => i.what === 'door'),
+      count = (await plan()).doors.length,
+      dashed = doors.find((d) => !d.on);
+    if (dashed) {
+      await tap(dashed.at);
       if ((await plan()).doors.length !== count + 1) fail('the door was not added');
-      await tap(door);
+      await tap(dashed.at);
       if ((await plan()).doors.length !== count) fail('the door was not taken away');
-      await press('No, that’s all of them');
-      await sleep(400);
     }
+    await tap(doors.find((d) => d.on).at);
+    await expect('the only way into a room', { who: /only way into/ });
+    if ((await plan()).doors.length !== count) fail('a room lost its only door');
+    await press('That’s right');
+    await sleep(400);
+    await expect('ways out', { say: /Is there another way out/ });
+    await snap('ways');
+    await tidy('ways out');
+    await press('No, only the front door');
+    await sleep(400);
     await expect('windows', { say: /window that opens/ });
     await snap('windows');
     await tidy('windows');
@@ -231,6 +241,8 @@ async function visit([how, w, h, dpr, port, query = '', what = 'family']) {
     await tidy('who sleeps');
     await press('Me');
     await sleep(500);
+    await press('That’s right');
+    await press('No, only the front door');
     await press('That’s right');
     await press('There are none');
     await press('Two floors up');
@@ -330,11 +342,17 @@ async function visit([how, w, h, dpr, port, query = '', what = 'family']) {
     await drag(a, await at(2, 1.5));
     if ((await plan()).rooms.length !== 2) fail('put the flap back, yet a room appeared');
     await tap(await flap('right'));
-    await press('Stairs up');
+    await press('Hall');
     await sleep(700);
-    await expect('stairs', { who: /one floor up/ });
+    await press('Another floor');
+    await expect('stairs', { say: /Where do the stairs start/ });
     await snap('stairs');
     await tidy('stairs');
+    await tap(await at(2, 1.5));
+    await sleep(900);
+    await expect('upstairs', { who: /Upstairs is a sheet of its own/ });
+    await snap('upstairs');
+    await tidy('upstairs');
     const up = (await plan()).rooms.at(-1).id;
     await tap(await flap('right', up));
     await sleep(400);
@@ -342,13 +360,15 @@ async function visit([how, w, h, dpr, port, query = '', what = 'family']) {
     await sleep(700);
     const floor = await page.eval('paper.home.rooms.at(-1).floor-paper.home.rooms[0].floor');
     if (floor !== 1) fail('the bedroom is not one floor up', floor);
-    await tap((await page.eval('paper.flaps()')).filter((f) => f.room === 'r1' && f.side === 'top')[0].at);
+    if (!(await flap('top'))) await press('Entrance floor'); // a small screen shows one floor at a time
+    await sleep(700);
+    await tap(await flap('top'));
     await sleep(400);
     await press('Living room');
     await sleep(700);
     await sleep(400);
-    await snap('five');
-    await tidy('five rooms');
+    await snap('six');
+    await tidy('six rooms');
     await press('Start over');
     await sleep(700);
     await expect('started over', { say: /Start at your front door/, rooms: 1 });
@@ -356,7 +376,7 @@ async function visit([how, w, h, dpr, port, query = '', what = 'family']) {
     await tidy('started over');
     await press('Bring my home back');
     await sleep(700);
-    await expect('brought back', { rooms: 5 });
+    await expect('brought back', { rooms: 6 });
   };
   try {
     if (finger) await page.send('Emulation.setTouchEmulationEnabled', { enabled: true });

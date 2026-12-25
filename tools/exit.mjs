@@ -12,6 +12,8 @@ await Promise.all(
     ['phone', 390, 844, 1],
     ['wide', 1440, 810, 2],
     ['phone', 390, 844, 2],
+    ['wide', 1440, 810, 3],
+    ['phone', 390, 844, 3],
   ].map(async ([how, w, h, half], i) => {
     const pg = await launch(`x${i}`, 9571 + i, { w, h, dpr: 1 }),
       err = [],
@@ -119,9 +121,25 @@ await Promise.all(
           await wait(700);
           await press(kindName);
         },
-        WINDOWS = async () => {
+        DOORS = async () => {
           await ROOM();
           await press('That’s my home');
+        },
+        WAYS = async () => {
+          await DOORS();
+          await press('That’s right');
+        },
+        STAIRS = async () => {
+          await ROOM();
+          await press('Another floor');
+        },
+        WORK = async () => {
+          await press('Draw where I work');
+          await press('An office');
+        },
+        WINDOWS = async () => {
+          await WAYS();
+          await press('No, only the front door');
         },
         ALARMS = async () => {
           await WINDOWS();
@@ -162,13 +180,19 @@ await Promise.all(
         'who was woken': WOKEN,
         'drawing a home': DRAW,
         room: ROOM,
+        doors: DOORS,
+        'other ways out': WAYS,
+        'another floor': STAIRS,
+        'where I work': WORK,
         windows: WINDOWS,
         alarms: ALARMS,
         floor: FLOOR,
         'my home': OWN,
-      }).filter((_, k) => k % 2 === half))
+      }).filter((_, k) => k % 3 === half))
         for (const by of ['Exit', 'back']) {
-          await pg.eval(`['on-paper.changed','on-paper.home'].forEach(k=>localStorage.removeItem(k))`);
+          await pg.eval(
+            `['on-paper.changed','on-paper.home','on-paper.work'].forEach(k=>localStorage.removeItem(k))`,
+          );
           await go();
           const p = await spot(`document.getElementById('exit')`);
           if (!p?.[2]) fail(name, 'Exit cannot be pressed', p);
@@ -196,7 +220,7 @@ await Promise.all(
           await start(name, by);
           n++;
         }
-      if (half < 2) {
+      if (half < 3) {
         console.log(
           how,
           'part',

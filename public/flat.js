@@ -7,6 +7,7 @@ export function flat(cv) {
     dpr = 1,
     eye = [0, 0, 5, 0, 0],
     art = null,
+    light = false,
     org = [0, 0],
     size = [1, 1];
   const unit = () => H / 2 / eye[2],
@@ -33,6 +34,9 @@ export function flat(cv) {
       cv.width = W * dpr;
       cv.height = H * dpr;
     },
+    tone(work) {
+      light = !!work;
+    },
     print(a, from, span) {
       art = a;
       org = from;
@@ -50,7 +54,7 @@ export function flat(cv) {
     spark() {},
     render(sheets, { front = 0 } = {}) {
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c.fillStyle = '#1420a8';
+      c.fillStyle = light ? '#e6ecff' : '#1420a8';
       c.fillRect(0, 0, W, H);
       if (!art) return;
       const k = art.width / size[0],
@@ -78,7 +82,7 @@ export function flat(cv) {
             c.fillRect(X(a), Y(b), (x - a) * u, (y - b) * u);
           }
           if (dim && pass === 'room') {
-            c.fillStyle = `rgba(20, 32, 168, ${dim * 0.6})`;
+            c.fillStyle = light ? `rgba(214, 224, 255, ${dim * 0.74})` : `rgba(20, 32, 168, ${dim * 0.6})`;
             c.fillRect(X(a), Y(b), (x - a) * u, (y - b) * u);
           }
           c.restore();

@@ -1,5 +1,18 @@
 import { home as sample } from './home.js';
-import { night, lost, route, room, fixes, mend, deadly, windowWorks, ENDS } from './core.js';
+import {
+  night,
+  lost,
+  route,
+  room,
+  fixes,
+  mend,
+  deadly,
+  windowWorks,
+  wayOut,
+  exits,
+  look,
+  ENDS,
+} from './core.js';
 import {
   start,
   pull,
@@ -14,13 +27,36 @@ import {
   spare,
   across,
   facing,
+  storey,
+  spread,
+  only,
+  arrange,
+  sheetOf,
+  wall,
   KINDS,
+  WORK,
+  PLACES,
+  STOREY,
   SIDES,
   MOST,
 } from './build.js';
-import { flaps } from './flaps.js';
-import { drawPlan, bedside, head, layout } from './draw.js';
-import { opening, asking, gained, closing, list, cap, THING } from './mend.js';
+import { places, nearest, put as place, take as drop0, slide, shut, shift } from './move.js';
+import { flaps, grips } from './flaps.js';
+import { drawPlan, bedside, head, layout, landing } from './draw.js';
+import {
+  opening,
+  asking,
+  gained,
+  closing,
+  cap,
+  num,
+  crowd,
+  gateOf,
+  GATE,
+  THING,
+  where,
+  ownWay,
+} from './mend.js';
 import { sound, choose, orders, outcome, clock, MEET, PLACE, GONE } from './drill.js';
 import { sheet, W as WIDE, H as HIGH } from './sheet.js';
 import { scene, M } from './scene.js';
@@ -43,7 +79,8 @@ const view = table(),
   cv = $('sheet'),
   still = matchMedia('(prefers-reduced-motion: reduce)').matches,
   art = document.createElement('canvas'),
-  SAVE = 'on-paper.home';
+  SAVE = 'on-paper.home',
+  SAVED = (work) => (work ? 'on-paper.work' : SAVE);
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 let mode = 'burn',
   home = sample,
@@ -93,12 +130,22 @@ function words({ say, who = '', kinds = null, acts = [] }, now) {
     );
     document.querySelectorAll('#who button').forEach((b) => (b.onclick = () => TOGGLE[b.dataset.k]()));
     document.querySelector('main').classList.remove('off');
+    fit();
     clear();
   };
   clearTimeout(talk);
   if (now || still) return put();
   document.querySelector('main').classList.add('off');
   talk = setTimeout(put, 240);
+}
+/** Long answers get smaller letters, so that the buttons under them stay on the screen and the plan keeps its place. */
+function fit() {
+  const main = document.querySelector('main'),
+    most = view.wide ? innerHeight * 0.95 : innerHeight - 290;
+  let k = 1;
+  main.style.setProperty('--fit', k);
+  const tall = () => $('told').offsetHeight + $('hand').offsetHeight + (view.wide ? innerWidth * 0.02 : 0);
+  while (tall() > most && k > 0.62) main.style.setProperty('--fit', (k -= 0.04));
 }
 /** On a tall screen the plan lives between the words above and the buttons below: how much is left for it. */
 let gap = [0, 1e4];
@@ -137,30 +184,39 @@ function pieces(id) {
   }
   return { gone, out };
 }
+const here0 = () => home;
 /** Footprints from the bed to the way out. */
-function trail(p) {
+function trail(p, home = here0()) {
   const r0 = room(home, p.room),
     same = home.people.filter((q) => q.room === p.room),
-    lane = (home.people.findIndex((q) => q.id === p.id) - (home.people.length - 1) / 2) * 0.2,
-    pts = [bedside(home, r0)];
+    lane =
+      (home.people.findIndex((q) => q.id === p.id) - (home.people.length - 1) / 2) *
+      Math.min(0.2, 0.9 / home.people.length),
+    legs = [[bedside(home, r0)]];
   let at = p.room;
   for (const d of p.path) {
     const next = d.a === at ? d.b : d.a,
-      n = room(home, next),
-      k = (d.vert ? n.x + n.w / 2 > d.x : n.y + n.h / 2 > d.y) ? 0.6 : -0.6;
-    pts.push(d.vert ? [d.x - k, d.y] : [d.x, d.y - k], [d.x, d.y], d.vert ? [d.x + k, d.y] : [d.x, d.y + k]);
+      n = room(home, next);
+    if (d.stairs) {
+      legs.at(-1).push(landing(home, room(home, at)));
+      legs.push([landing(home, n)]);
+    } else {
+      const k = (d.vert ? n.x + n.w / 2 > d.x : n.y + n.h / 2 > d.y) ? 0.6 : -0.6;
+      legs
+        .at(-1)
+        .push(d.vert ? [d.x - k, d.y] : [d.x, d.y - k], [d.x, d.y], d.vert ? [d.x + k, d.y] : [d.x, d.y + k]);
+    }
     at = next;
   }
   const e = room(home, p.via),
-    gate = p.end === 'door' ? e.exit : e.window,
+    gate = p.gate ?? look(e),
     shift = Math.max(-0.45, Math.min(0.45, lane));
-  pts.push(spot(e, gate.side, gate.at + shift, -0.8), spot(e, gate.side, gate.at + shift, 0.38));
+  legs.at(-1).push(spot(e, gate.side, gate.at + shift, -0.8), spot(e, gate.side, gate.at + shift, 0.38));
   const feet = [];
   let carry = 0.5,
     side = 1;
-  for (let i = 1; i < pts.length; i++) {
-    const [a, b] = [pts[i - 1], pts[i]],
-      L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  for (const [a, b] of legs.flatMap((pts) => pts.slice(1).map((q, i) => [pts[i], q]))) {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (!L) continue;
     let s = carry;
     for (; s < L; s += 0.4) {
@@ -178,21 +234,28 @@ function trail(p) {
 }
 function verdict(id) {
   const r = room(home, id),
-    by = {};
-  const all = night(home, id);
-  for (const p of all) (by[p.end] ??= []).push(p.name === 'You' ? 'you' : p.name);
+    by = {},
+    all = night(home, id);
+  for (const p of all) (by[p.end] ??= []).push(p);
   const b = (l) => `<b>${l}</b>`,
+    who = (l) =>
+      home.work && l.length > 2
+        ? { text: `whoever is in these ${num(l.length)} rooms`, many: false }
+        : crowd(home, l),
+    has = (l) => (who(l).many ? 'have' : 'has'),
     more = [];
   const main = by.alone
-    ? `Nobody can get to ${b(list(by.alone))}.`
+    ? `Nobody can get to ${b(who(by.alone).text)}.`
     : by.trapped
-      ? `${b(cap(list(by.trapped)))} ${by.trapped.length > 1 || by.trapped[0] === 'you' ? 'have' : 'has'} no way out.`
+      ? `${b(cap(who(by.trapped).text))} ${has(by.trapped)} no way out.`
       : by.asleep
-        ? `Nothing wakes ${b(list(by.asleep))}.`
+        ? home.work
+          ? `Nothing warns ${b(who(by.asleep).text)}.`
+          : `Nothing wakes ${b(who(by.asleep).text)}.`
         : by.wait
-          ? `${b(cap(list(by.wait)))} can only wait.`
+          ? `${b(cap(who(by.wait).text))} can only wait.`
           : by.fetch
-            ? `Get ${b(list(by.fetch))} at the first beep.`
+            ? `Get ${b(who(by.fetch).text)} at the first beep.`
             : by.window
               ? `The only way out is ${b('the window')}.`
               : 'Everyone gets out.';
@@ -200,34 +263,66 @@ function verdict(id) {
     room: 'there is no alarm in the room',
     home: 'there is no smoke alarm in this home',
     below: 'the only alarm is downstairs, and smoke goes up',
+    deaf: 'no alarm is heard there, and nobody checks',
+    none: 'there is no fire alarm, and nobody checks',
   }[all.find((p) => p.end === 'asleep' && p.why !== 'room')?.why ?? 'room'];
+  if (home.work) {
+    // who goes where, room by room
+    if (by.trapped) {
+      more.push('The fire is on the only way out, and there is no window to call from.');
+      if (by.asleep) more.push(`Nothing warns the people here either: ${where(by.asleep)}.`);
+    } else if (by.asleep) more.push(`${cap(why)}.`);
+    if (by.wait) more.push(`Shut the door, call and wave: ${where(by.wait)}.`);
+    const by0 = {};
+    for (const p of by.door ?? []) (by0[gateOf(p)] ??= []).push(p);
+    for (const k of Object.keys(GATE)) if (by0[k]) more.push(`${cap(GATE[k].slice(4))}: ${where(by0[k])}.`);
+    if (by.window) more.push(`Window: ${where(by.window)}.`);
+    if (!more.length) more.push('Whoever sees it calls out and runs. Try another room.');
+    return { say: `${r.the} is on fire. ${main}`, who: more.map((t) => `<span>${t}</span>`).join('') };
+  }
   if (by.asleep)
-    more.push(by.alone || by.trapped ? `Nothing wakes ${list(by.asleep)}: ${why}.` : `${cap(why)}.`);
+    more.push(by.alone || by.trapped ? `Nothing wakes ${who(by.asleep).text}: ${why}.` : `${cap(why)}.`);
   if (by.trapped)
     more.push(
-      `${by.alone ? cap(list(by.trapped)) + ' cannot get out either: t' : 'T'}here is one door and no window.`,
+      `${by.alone ? cap(who(by.trapped).text) + ' cannot get out either: t' : 'T'}here is one door and no window.`,
     );
   if (by.wait)
     more.push(
-      `${by.alone || by.trapped || by.asleep ? cap(list(by.wait)) + ' can only wait. ' : ''}Shut the door, seal the cracks with clothes, call, and wave from the window.`,
+      `${by.alone || by.trapped || by.asleep ? cap(who(by.wait).text) + ' can only wait. ' : ''}Shut the door, seal the cracks with clothes, call, and wave from the ${home.rooms.some((q) => q.balcony) ? 'balcony or the window' : 'window'}.`,
     );
-  if (by.window) more.push(`${cap(list(by.window))} can still climb out of the window.`);
-  if (by.door && (by.alone || by.trapped || by.asleep || by.fetch || by.window || by.wait))
-    more.push(`${cap(list(by.door))} can walk out by the front door.`);
-  if (by.run) more.push(`${cap(list(by.run))} must run at the first beep.`);
+  if (by.window) more.push(`${cap(who(by.window).text)} can still climb out of the window.`);
+  const doors = {},
+    worse = by.alone || by.trapped || by.asleep || by.fetch || by.window || by.wait;
+  for (const p of by.door ?? []) (doors[gateOf(p)] ??= []).push(p);
+  for (const k of Object.keys(GATE))
+    if (doors[k] && (worse || k !== 'front'))
+      more.push(
+        `${doors[k].length === all.length ? 'Everyone' : cap(who(doors[k]).text)} can ${{ escape: 'climb down', balcony: 'step off' }[k] ?? 'walk out by'} ${GATE[k]}.`,
+      );
+  if (by.run) more.push(`${cap(who(by.run).text)} must run at the first beep.`);
   if (!more.length) more.push('Shut that door on your way past. Try another room.');
   return { say: `${r.the} is on fire. ${main}`, who: more.join(' ') };
 }
 /** What the start offers: my home, my half-drawn home, or a first one. */
-const saved = () => JSON.parse(localStorage.getItem(SAVE) ?? 'null'),
+const saved = (work) => JSON.parse(localStorage.getItem(SAVED(work)) ?? 'null'),
   ready = (p) => p.rooms.length > 1 && mineIn(p) && !!p.asked && !across(p).length,
+  /** The first button is a home, the second a place of work. */
   mineNow = () => {
     const p = saved();
     return !p
       ? ['Now draw my home', () => build()]
       : ready(p)
-        ? ['Burn my home', mine]
+        ? ['Burn my home', () => mine(p)]
         : ['Finish drawing my home', () => build(p)];
+  },
+  shopNow = () => {
+    const p = saved(true),
+      of = p && PLACES[p.work].of;
+    return !p
+      ? ['Draw where I work', whichPlace, true]
+      : ready(p)
+        ? [`Burn my ${of}`, () => mine(p), true]
+        : [`Finish drawing my ${of}`, () => build(p), true];
   };
 /** The list of changes outlives the page, until the home itself changes. */
 const KEPT = 'on-paper.changed',
@@ -235,21 +330,22 @@ const KEPT = 'on-paper.changed',
     today
       ? localStorage.setItem(KEPT, JSON.stringify({ own, home, today, done }))
       : localStorage.removeItem(KEPT),
+  blocked = (k) => k.own && !!saved(k.home.work) && across(saved(k.home.work)).length > 0,
   kept = () =>
-    localStorage.getItem(KEPT) &&
-    !(saved() && JSON.parse(localStorage.getItem(KEPT)).own && across(saved()).length)
+    localStorage.getItem(KEPT) && !blocked(JSON.parse(localStorage.getItem(KEPT)))
       ? [
           [
             'What we changed',
             () => {
               ({ own, home, today, done } = JSON.parse(localStorage.getItem(KEPT)));
-              plan = own ? saved() : null;
+              plan = own ? saved(home.work) : null;
               last();
             },
             true,
           ],
         ]
       : [];
+const onto = () => (home.work ? 'Put it on the wall' : 'Put it on the fridge');
 const after = () =>
   today
     ? [
@@ -259,7 +355,7 @@ const after = () =>
     : own
       ? [
           ['What helps?', mending],
-          ['Change my home', () => build(plan), true],
+          [home.work ? 'Change the plan' : 'Change my home', () => build(plan), true],
         ]
       : [mineNow(), ['What would help them?', mending, true]];
 export function burn(id, at) {
@@ -283,7 +379,7 @@ export function burn(id, at) {
   paint();
   const all = night(home, id),
     worst = ENDS.find((e) => all.some((p) => p.end === e));
-  walk = all.filter((p) => p.path && (p.end === 'door' || p.end === 'window')).map(trail);
+  walk = all.filter((p) => p.path && (p.end === 'door' || p.end === 'window')).map((p) => trail(p));
   fire = {
     id,
     at,
@@ -311,15 +407,19 @@ function whole() {
         ? {
             say: 'Burn your home down.<br>On paper.',
             who: 'Touch any room.',
-            acts: [localStorage.getItem(SAVE) ? mineNow() : ['Draw my home', () => build(), true], ...kept()],
+            acts: [
+              localStorage.getItem(SAVE) ? mineNow() : ['Draw my home', () => build(), true],
+              shopNow(),
+              ...kept(),
+            ],
           }
         : {
             say: 'Now burn it down.<br>On paper.',
             who: 'Touch the room where the fire starts.',
             acts: [
               ['Run a drill', practice, true],
-              ['Put it on the fridge', fridge, true],
-              ['Change my home', () => build(plan), true],
+              [home.work ? 'Put it on the wall' : 'Put it on the fridge', fridge, true],
+              [home.work ? 'Change the plan' : 'Change my home', () => build(plan), true],
             ],
           },
   );
@@ -353,7 +453,7 @@ function mending() {
           ? [['And now?', last]]
           : [
               ['Run a drill', practice],
-              ['Put it on the fridge', fridge, true],
+              [onto(), fridge, true],
             ]),
       ['Back', whole0, true],
     ],
@@ -374,7 +474,7 @@ function ask(did = '') {
     person = fix.kind === 'teach' || fix.kind === 'move';
   carried = {
     hide: person ? fix.person : null,
-    svg: THING[person ? 'person' : fix.kind],
+    svg: THING[person ? 'person' : ({ unlock: 'key', check: 'light' }[fix.kind] ?? fix.kind)],
     t0: performance.now() + 900,
     x: null,
   };
@@ -400,14 +500,15 @@ function ask(did = '') {
 /** Where the thing waits to be taken, and where it belongs. */
 const aim = () => {
   const r = room(home, fix.room),
-    w = r.window;
-  if (fix.kind === 'alarm') {
+    w = (fix.kind === 'teach' && ownWay(r)) || look(r);
+  if (fix.kind === 'unlock') return spot(r, r.shut[0].side, r.shut[0].at);
+  if (fix.kind === 'alarm' || fix.kind === 'check') {
     const a = layout(home, r).alarm;
     return [r.x + a[0], r.y + a[1]];
   }
   if (fix.kind === 'move') return bedside(home, r);
   return w
-    ? spot(r, w.side, w.at, fix.kind === 'teach' && windowWorks(r) ? 0.3 : fix.kind === 'ladder' ? 0.1 : -0.5)
+    ? spot(r, w.side, w.at, fix.kind === 'teach' && ownWay(r) ? 0.3 : fix.kind === 'ladder' ? 0.1 : -0.5)
     : bedside(home, r);
 };
 const rest = () =>
@@ -425,8 +526,10 @@ function put() {
   done.push(f);
   keep();
   steps = done
-    .filter((d) => d.kind === 'teach' && windowWorks(room(home, d.room)))
-    .flatMap((d) => trail({ id: d.person, room: d.room, path: [], via: d.room, end: 'window' }));
+    .filter((d) => d.kind === 'teach' && ownWay(room(home, d.room)))
+    .flatMap((d) =>
+      trail({ id: d.person, room: d.room, path: [], via: d.room, gate: ownWay(room(home, d.room)) }),
+    );
   singe();
   paint();
   ask(gained(home, f, before));
@@ -446,7 +549,7 @@ function last(did = '') {
       ...(done.length
         ? [
             ['Run a drill', practice],
-            ['Put it on the fridge', fridge, true],
+            [onto(), fridge, true],
             [
               'Try to burn it',
               () => {
@@ -459,7 +562,7 @@ function last(did = '') {
           ]
         : [
             ['Run a drill', practice],
-            ['Put it on the fridge', fridge, true],
+            [onto(), fridge, true],
             ['Back', whole0, true],
           ]),
     ],
@@ -703,7 +806,7 @@ function when() {
   };
   words({
     say: 'When should it ring?',
-    who: 'Tell everybody tonight that it is a drill. Leave this page open, the phone plugged in and loud. <button type="button" data-k="beep">Try the sound</button>',
+    who: `Tell everybody ${home.work ? 'today' : 'tonight'} that it is a drill. Leave this page open, the phone plugged in and loud. <button type="button" data-k="beep">Try the sound</button>`,
     kinds: [
       ['Now', 4],
       ['In a minute', 60],
@@ -847,8 +950,8 @@ function dark() {
       who: drill.mute
         ? '<i>The sound was stopped.</i> Another app took it, or the page may not play.'
         : matchMedia('(pointer: coarse)').matches
-          ? 'Good night. On the lock screen it looks like a music player: leave it playing.'
-          : 'Good night.',
+          ? `${home.work ? 'Go on working' : 'Good night'}. On the lock screen it looks like a music player: leave it playing.`
+          : `${home.work ? 'Go on working' : 'Good night'}.`,
       acts: [...(drill.mute ? [['Turn it back on', () => drill.again()]] : []), ['Call it off', leave, true]],
     },
     true,
@@ -867,7 +970,7 @@ function tick() {
   }
 }
 setInterval(tick, 500);
-const people = (f) => home.people.map((p) => [p.name, p]).map(([n, p]) => f(n, p));
+const people = (f) => home.people.map((p) => [p.tag ?? p.name, p]).map(([n, p]) => f(n, p));
 function ring(bell) {
   Object.assign(drill, { phase: 'ring', bell });
   $('told').setAttribute('aria-live', 'off');
@@ -879,7 +982,7 @@ function called() {
   words(
     {
       say: clock((Date.now() - drill.bell) / 1e3),
-      who: `${orders(home, drill.id, drill.meet)} Touch each name as they arrive.`,
+      who: `${orders(home, drill.id, drill.meet)} ${home.work ? 'Touch each room when everybody from it is there.' : 'Touch each name as they arrive.'}`,
       kinds: people((n, p) => [
         o[p.id] == null ? cap(n) : `${cap(n)} ${clock(o[p.id])}`,
         o[p.id] != null,
@@ -910,7 +1013,7 @@ function called() {
 const feet = () => {
   steps = night(home, drill.id)
     .filter((p) => drill.out[p.id] != null && p.path)
-    .flatMap(trail);
+    .flatMap((p) => trail(p));
   paint();
 };
 function here(now) {
@@ -920,8 +1023,8 @@ function here(now) {
   const w = drill.woken;
   words(
     {
-      say: 'Who had to be woken up?',
-      who: 'Touch the names.',
+      say: home.work ? 'Who had to be told?' : 'Who had to be woken up?',
+      who: home.work ? 'Touch the rooms where nobody noticed the alarm.' : 'Touch the names.',
       kinds: people((n, p) => [
         cap(n),
         w.includes(p.id),
@@ -965,7 +1068,7 @@ function told() {
     who: o.who,
     acts: [
       ['Next drill', practice],
-      ['Put it on the fridge', fridge, true],
+      [onto(), fridge, true],
       ['Done', leave, true],
     ],
   });
@@ -976,11 +1079,11 @@ const eaten = () => {
   const t = drill.phase === 'ring' ? (Date.now() - drill.bell) / 1e3 : Math.max(...Object.values(drill.out));
   return (view.flat ? 1.05 : 0.35) + drill.far * Math.min(1, t / GONE) ** 1.25;
 };
-const door = () => home.rooms.find((r) => r.exit),
-  yard = () => {
-    const r = door();
-    return spot(r, r.exit.side, r.exit.at, 1.95);
-  };
+const yard = () => {
+  const r = home.rooms.find((q) => exits(q).some((e) => !e.back)),
+    e = exits(r).find((q) => !q.back);
+  return spot(r, e.side, e.at, 1.95);
+};
 function sign() {
   const el = $('place'),
     on = mode === 'drill' && drill?.meet && drill.id;
@@ -1002,15 +1105,30 @@ function sign() {
 
 // ——— the sheet for the fridge
 let page = null;
-const ways = () => {
-  const beds = home.people.filter((p, i) => home.people.findIndex((q) => q.room === p.room) === i);
+/** Two ways out of every room somebody is in. The page may lay the floors out in another way than the table does. */
+const ways = (home) => {
+  const beds = home.people.filter((p, i) => home.people.findIndex((q) => q.room === p.room) === i),
+    walked = [],
+    /** Where somebody else's steps already are, no more are drawn. */
+    fresh = (f) => !walked.some((q) => Math.hypot(q.x - f.x, q.y - f.y) < 0.24),
+    gates = home.rooms.flatMap((r) => exits(r).map((gate) => ({ via: r.id, gate })));
   return beds.flatMap((p) => {
-    const door = route(home, p.room, (r) => room(home, r).exit),
-      win = windowWorks(room(home, p.room));
-    return [
-      ...(door ? trail({ ...p, end: 'door', path: door.path, via: door.room }) : []),
-      ...(win ? trail({ ...p, end: 'window', path: [], via: p.room }) : []),
-    ];
+    const r = room(home, p.room),
+      // the nearest door, and the way to go when that one is cut off
+      first = wayOut(home, p.room),
+      to = (g) => g && { ...g, path: route(home, p.room, (x) => x === g.via).path },
+      others = gates
+        .filter((g) => first && g.gate !== first.gate)
+        .map(to)
+        .sort((a, b) => a.path.length - b.path.length),
+      second = windowWorks(r) ? { via: r.id, path: [], gate: look(r) } : others[0],
+      // at work many people take the same way: one line of steps to the nearest door is enough
+      shown = home.work ? [first ?? second] : [first, second];
+    return shown.filter(Boolean).flatMap((w) => {
+      const own = trail({ ...p, ...w }, home).filter(fresh);
+      walked.push(...own);
+      return own;
+    });
   });
 };
 async function fridge() {
@@ -1021,9 +1139,12 @@ async function fridge() {
   char.clear();
   keys();
   const mine0 = (page = {}),
-    need = (today ?? home).people.filter((p) => p.help).map((p) => room(home, p.room).name),
-    made = await sheet(home, {
-      steps: ways(),
+    need = home.work
+      ? home.rooms.filter((r) => r.check).map((r) => r.name)
+      : (today ?? home).people.filter((p) => p.help).map((p) => room(home, p.room).name),
+    flat = arrange(home, { asp: 1.9 }),
+    made = await sheet(flat, {
+      steps: ways(flat),
       todo: closing(home, done).todo,
       meet: localStorage.getItem(PLACED),
       drills: past(),
@@ -1053,7 +1174,9 @@ async function fridge() {
       ];
   words({
     say: 'Now put it on real paper.',
-    who: 'Where everybody walks past. The empty lines are for a pen.',
+    who: home.work
+      ? 'By the door everybody uses. It does not replace the evacuation plan the law may ask of you.'
+      : 'Where everybody walks past. The empty lines are for a pen.',
     acts: [['Print it', () => print()], send, ['Back', () => (today ? last() : whole0()), true]],
   });
 }
@@ -1075,20 +1198,25 @@ function lay() {
 
 // ——— building: rooms unfold out of rooms, then four short questions
 const OWN = ['ours', 'mine'],
-  ROOMS = ['hall', 'living', 'kitchen', 'bath', 'stairs', 'other'],
+  ROOMS = ['hall', 'living', 'kitchen', 'bath', 'flight', 'other'],
   SLEEPERS = ['mine', 'ours', 'kid', 'elder', 'adult'],
-  mineIn = (p) => p.rooms.some((r) => OWN.includes(r.kind));
+  ELSE = ['store', 'galley', 'rest', 'office', 'meet', 'staff', 'way', 'flight', 'space'],
+  kindOf = (k) => KINDS[k] ?? WORK[k],
+  mineIn = (p) => !!p.work || p.rooms.some((r) => OWN.includes(r.kind));
 /** `fresh`: the chosen room was only just unfolded. `bed`: the page is asking where you sleep. `begun`: this drawing already replaced the saved one. */
 let fresh = false,
   bed = false,
   begun = false,
-  doors = null,
+  /** `cur`: which way out is being moved. `level`: which floor is being drawn. `up`: where new stairs lead. */
+  cur = 'front',
+  level = 0,
+  up = 1,
   TOGGLE = {};
 
 function store() {
   if (!begun && plan.rooms.length < 2) return;
   begun = true;
-  localStorage.setItem(SAVE, JSON.stringify(plan));
+  localStorage.setItem(SAVED(plan.work), JSON.stringify(plan));
   if (kept().length && JSON.parse(localStorage.getItem(KEPT)).own) localStorage.removeItem(KEPT);
 }
 function build(from) {
@@ -1102,12 +1230,26 @@ function build(from) {
   steps = [];
   left = new Set();
   plan = from ?? start();
-  begun = !!from;
+  // an empty sheet replaces the saved home only once a second room is on it
+  begun = (from?.rooms.length ?? 0) > 1;
   sel = held = null;
   fresh = bed = false;
+  level = 0;
   folds.clear();
   redraw();
   prompt();
+  keys();
+}
+/** The first question about a place of work: it decides which rooms are likely. */
+function whichPlace() {
+  build(start('shop'));
+  mode = 'floor';
+  words({
+    say: 'What kind of place is it?',
+    who: 'Where people work, nobody sleeps. The question is who gets told, and whether the back door opens.',
+    kinds: Object.entries(PLACES).map(([k, p]) => [p.name, undefined, () => build(start(k))]),
+    acts: [['Back', front, true]],
+  });
   keys();
 }
 /** The home as it looks right now, with the room under the finger already on it. */
@@ -1117,12 +1259,66 @@ function redraw() {
 }
 /** One change to the drawing: saved, drawn, and the next words. */
 function change(next, now, note) {
-  plan = next;
+  plan = spread(next);
+  if (!plan.rooms.some((r) => sheetOf(r) === level)) level = 0;
   store();
   redraw();
   prompt(now, note);
   keys();
 }
+
+/** The floors as words to touch, where the screen is too small to draw them all at once. */
+const floors = () =>
+  crowded()
+    ? [0, 1, 2, -1]
+        .filter((k) => plan.rooms.some((r) => sheetOf(r) === k))
+        .map((k) => [
+          STOREY[k] ?? 'Entrance floor',
+          k === level,
+          () => {
+            level = k;
+            if (mode === 'build') {
+              sel = null;
+              fresh = false;
+            }
+            again();
+            keys();
+          },
+        ])
+    : [];
+/** The button to the next question. Where the floors are shown one at a time, it goes through all of them first. */
+let seen = new Set();
+function onward(text, next) {
+  seen.add(level);
+  const rest =
+    crowded() && [0, 1, 2, -1].find((k) => !seen.has(k) && plan.rooms.some((r) => sheetOf(r) === k));
+  if (!Number.isInteger(rest)) return [text, next];
+  return [
+    `Now ${(STOREY[rest] ?? 'the entrance floor').toLowerCase()}`,
+    () => {
+      level = rest;
+      again();
+      keys();
+    },
+  ];
+}
+/** A question about every floor starts at the front door. */
+function ask0(m) {
+  mode = m;
+  sel = null;
+  level = 0;
+  seen = new Set();
+}
+/** The words of this screen once more, after something on the plan has changed. */
+const again = (note) =>
+  ({
+    build: prompt,
+    doors: doorWords,
+    ways: wayWords,
+    windows: askWindows,
+    alarms: alarmWords,
+    stairs: stairWords,
+  })[mode]?.(true, note);
 
 /** What to say while rooms are being unfolded. `note` answers a move that could not work. */
 function prompt(now, note = '') {
@@ -1131,24 +1327,28 @@ function prompt(now, note = '') {
     wall = across(plan);
   if (wall.length) {
     const next = wall.reduce(remove, plan),
-      n = plan.rooms.length - next.rooms.length;
+      n = plan.rooms.length - next.rooms.length,
+      f = plan.front,
+      better = nearest(plan, places(plan, 'front'), spot(room(plan, f.room), f.side, f.at)),
+      clearing = [
+        'Clear the way',
+        () => {
+          sel = null;
+          fresh = bed = false;
+          change(next);
+        },
+        !!better,
+      ];
     return words(
       {
         say: 'Your front door has to lead outside.',
-        who:
-          n === 1
-            ? 'A room stands right in front of it.'
-            : `A room stands right in front of it. Clearing the way also takes the rooms you only reach through it, ${n} in all.`,
+        who: `A room stands right in front of it. ${better ? 'The door can go to another wall, or the room can go.' : n === 1 ? '' : `Clearing the way also takes the rooms you only reach through it, ${n} in all.`}`,
         acts: [
-          [
-            'Clear the way',
-            () => {
-              sel = null;
-              fresh = bed = false;
-              change(next);
-            },
-          ],
-          ['Start over', () => build(), true],
+          ...(better
+            ? [['Move the door', () => (change(place(plan, 'front', better)), askWays('build'))]]
+            : []),
+          clearing,
+          ['Start over', () => build(start(plan.work)), true],
         ],
       },
       now,
@@ -1175,21 +1375,24 @@ function prompt(now, note = '') {
           now,
         );
   if (r) return fresh || plan.rooms.length < 2 ? nameIt(r, now) : amend(r, now);
+  const r0 = plan.rooms[0];
   if (plan.rooms.length < 2)
     return words(
       {
-        say: 'Start at your front door.',
-        who: `${hey}This is the hall behind it, seen from above. Touch a paper flap where the next room is, and it unfolds.`,
+        say: `Start at ${plan.work ? 'the' : 'your'} front door.`,
+        who: `${hey}This is the ${kindOf(r0.kind).name.toLowerCase()} behind it, seen from above. Touch a paper flap where the next room is, and it unfolds.`,
         acts: [
           [
-            'This isn’t a hall',
+            plan.work ? 'Change this room' : 'This isn’t a hall',
             () => {
               sel = plan.front.room;
               prompt();
             },
             true,
           ],
-          ...(!begun && saved() ? [['Bring my home back', () => build(saved()), true]] : []),
+          ...(!begun && saved(plan.work)
+            ? [[plan.work ? 'Bring my plan back' : 'Bring my home back', () => build(saved(plan.work)), true]]
+            : []),
         ],
       },
       now,
@@ -1202,7 +1405,9 @@ function prompt(now, note = '') {
         : plan.rooms.at(-1).kind === 'stairs'
           ? 'What unfolds from the stairs is one floor up.'
           : slept
-            ? 'Add every room where somebody sleeps, and the way to it. To change a room, touch it.'
+            ? plan.work
+              ? 'Add every room people go into, the restroom and the storeroom too. To change a room, touch it.'
+              : 'Add every room where somebody sleeps, and the way to it. To change a room, touch it.'
             : n === 2
               ? 'Touch a flap where the next room is, or pull it out for a bigger one. Sizes can be rough.'
               : 'Go on until you reach the room where you sleep.';
@@ -1210,16 +1415,19 @@ function prompt(now, note = '') {
     {
       say:
         n >= MOST
-          ? 'That’s a big home.'
+          ? plan.work
+            ? 'That’s a big place.'
+            : 'That’s a big home.'
           : slept
             ? 'Any more rooms?'
             : n === 2
               ? 'What comes next?'
               : 'And the next room?',
       who: hey + tip,
+      kinds: floors(),
       acts: [
         slept
-          ? ['That’s my home', askDoors]
+          ? [plan.work ? 'That’s the whole place' : 'That’s my home', askDoors]
           : [
               'That’s all the rooms',
               () => {
@@ -1228,7 +1436,8 @@ function prompt(now, note = '') {
               },
               true,
             ],
-        ['Start over', () => build(), true],
+        ...(climbs().length ? [['Another floor', askStairs, true]] : []),
+        ['Start over', () => build(start(plan.work)), true],
       ],
     },
     now,
@@ -1240,10 +1449,23 @@ function names(r) {
     pick = (k) => {
       sel = null;
       fresh = false;
-      change(edit(plan, r.id, { kind: k, window: undefined, asked: true }));
+      const next = edit(plan, r.id, { kind: k, window: undefined, asked: true }),
+        // stairs that lead nowhere yet lead up
+        high = k === 'flight' && !next.doors.some((d) => d.stairs && [d.a, d.b].includes(r.id));
+      raise((high && storey(next, r.id, 1)) || next);
     };
+  if (plan.work)
+    return [...new Set([...PLACES[plan.work].rooms, ...ELSE])].map((k) => [
+      WORK[k].name,
+      k === r.kind,
+      () => pick(k),
+    ]);
   return [
-    ...ROOMS.map((k) => [KINDS[k].name, k === r.kind, () => pick(k)]),
+    ...(r.kind === 'stairs' ? ROOMS.toSpliced(4, 1, 'stairs') : ROOMS).map((k) => [
+      KINDS[k].name,
+      k === r.kind,
+      () => pick(k),
+    ]),
     'Or who sleeps here?',
     ...SLEEPERS.filter((k) => !OWN.includes(k) || !taken).map((k) => [
       KINDS[k].who,
@@ -1251,6 +1473,69 @@ function names(r) {
       () => pick(k),
     ]),
   ];
+}
+/** Takes in a home that may have one more floor, and turns to that floor. */
+function raise(next) {
+  const more = next.rooms.length > plan.rooms.length && next.rooms.at(-1);
+  if (!more) return change(next);
+  level = sheetOf(more);
+  fallen = { id: more.id, t0: performance.now() };
+  change(next, false, `${STOREY[level]} is a sheet of its own. Go on with its rooms.`);
+}
+let fallen = null,
+  glide = null;
+/** Which ways stairs could still lead: 1 up, -1 down. */
+const climbs = () =>
+  plan.rooms.length >= MOST
+    ? []
+    : [1, -1].filter((d) =>
+        plan.rooms.some(
+          (r) => STOREY[sheetOf(r) + d] && !plan.rooms.some((q) => sheetOf(q) === sheetOf(r) + d),
+        ),
+      );
+function askStairs() {
+  mode = 'stairs';
+  sel = null;
+  if (!climbs().includes(up)) up = climbs()[0];
+  stairWords();
+  keys();
+}
+function stairWords(now, note = '') {
+  words(
+    {
+      say: 'Where do the stairs start?',
+      who: `${note && `<i>${note}</i> `}Touch the room they stand in. The other floor gets a sheet of its own.`,
+      kinds: [
+        ...climbs().map((d) => [
+          d > 0 ? 'They go up' : 'They go down',
+          d === up,
+          () => {
+            up = d;
+            stairWords(true);
+          },
+        ]),
+        ...(crowded() ? ['Now showing', ...floors()] : []),
+      ],
+      acts: [['Back', () => resume(), true]],
+    },
+    now,
+  );
+}
+/** Back to unfolding rooms, on the same floor. */
+function resume(note) {
+  const was = level;
+  mode = 'build';
+  sel = null;
+  fresh = false;
+  level = was;
+  prompt(false, note);
+  keys();
+}
+function stairsAt(r) {
+  const next = storey(plan, r.id, up);
+  if (!next) return stairWords(true, `There is already a floor ${up > 0 ? 'above' : 'below'} that room.`);
+  mode = 'build';
+  raise(next);
 }
 const settle = () => {
   sel = null;
@@ -1270,27 +1555,21 @@ const takeAway = (r) => {
   ];
 };
 function nameIt(r, now) {
-  const first = r.id === plan.front.room;
+  const first = r.id === plan.front.room,
+    blank = r.kind === 'other' || r.kind === 'space';
   words(
     {
-      say: first
-        ? 'What is this room?'
-        : r.kind === 'other'
-          ? 'What room is this?'
-          : `Is this ${KINDS[r.kind].ask}?`,
+      say: first ? 'What is this room?' : blank ? 'What room is this?' : `Is this ${kindOf(r.kind).ask}?`,
       who: first
         ? 'The one right behind your front door.'
-        : r.kind === 'other'
+        : blank
           ? 'Touch what it is.'
           : 'If not, touch what it is.',
       kinds: names(r),
       acts: first
         ? [['Back', settle, true]]
         : [
-            [
-              r.kind === 'other' ? 'Just a room' : 'Yes',
-              () => change(edit(plan, r.id, { asked: true }), settle()),
-            ],
+            [blank ? 'Just a room' : 'Yes', () => change(edit(plan, r.id, { asked: true }), settle())],
             takeAway(r),
           ],
     },
@@ -1301,18 +1580,25 @@ function nameIt(r, now) {
 function amend(r, now) {
   const h = finish(plan).rooms.find((q) => q.id === r.id),
     first = r.id === plan.front.room,
-    link = plan.doors.find((d) => d.b === r.id) ?? plan.doors.find((d) => d.a === r.id),
-    wide = SIDES.some((s) => facing(plan.rooms, r, s).some(([a, b]) => b - a >= 1)),
+    inner = plan.doors.filter((d) => !d.stairs),
+    link = inner.find((d) => d.b === r.id) ?? inner.find((d) => d.a === r.id),
+    { rooms: near } = only(plan, sheetOf(r)),
+    wide = SIDES.some((s) => facing(near, r, s).some(([a, b]) => b - a >= 1)),
     word = (k, t) => `<button type="button" data-k="${k}">${t}</button>`;
   TOGGLE = {
     door: () =>
       change({ ...plan, doors: plan.doors.map((d) => (d === link ? { ...d, open: !d.open } : d)) }, true),
     window: () => change(edit(plan, r.id, { window: !h.window }), true),
+    front: () => askWays('build'),
   };
+  const has = [
+    first ? word('front', 'your front door') : link && word('door', link.open ? 'an open doorway' : 'a door'),
+    wide && word('window', h.window ? 'a window that opens' : 'no window'),
+  ].filter(Boolean);
   words(
     {
       say: `${h.name}.`,
-      who: `It has ${first ? 'your front door' : word('door', link?.open ? 'an open doorway' : 'a door')}${wide ? ' and ' + word('window', h.window ? 'a window that opens' : 'no window') : ''}${first && !wide ? '.' : ': touch the words to change them.'}`,
+      who: `Pull a wall to make it bigger or smaller.${has.length ? ` It has ${has.join(' and ')}: touch the words to change that.` : ''}`,
       kinds: names(r),
       acts: [['Done', settle], ...(first ? [] : [takeAway(r)])],
     },
@@ -1345,49 +1631,139 @@ function askWho(r, now) {
   );
 }
 
-/** The questions after the rooms. Each one is answered by touching the plan, and most of them are right already. */
+/** The questions after the rooms. Each one is answered on the plan itself, and most of them are right already. */
 function askDoors() {
-  doors = spare(plan).map((door) => ({ door, on: false }));
-  if (!doors.length) return askWindows();
-  mode = 'doors';
-  sel = null;
+  if (!inside0().length) return askWays('build');
+  ask0('doors');
   doorWords();
   keys();
 }
-function doorWords(now) {
+/** The doors between rooms: those that are there, and those that could be. */
+const inside0 = () => [
+  ...plan.doors.filter((d) => !d.stairs).map((door) => ({ what: 'door', door, on: true })),
+  ...spare(plan).map((door) => ({ what: 'door', door, on: false })),
+];
+function doorWords(now, note = '') {
+  const more = spare(plan).length > 0;
   words(
     {
-      say: 'Is a door missing?',
-      who: 'Touch a dashed door to add it.',
+      say: 'Are the doors right?',
+      who: `${note && `<i>${note}</i> `}${more ? 'Touch a dashed door to add it, and a framed one to take it out.' : 'Touch a door to take it out.'} Pull a door to move it along the wall.`,
+      kinds: floors(),
+      acts: [onward('That’s right', () => askWays('doors')), ['Back', () => resume(), true]],
+    },
+    now,
+  );
+}
+function toggleDoor({ door, on }) {
+  const cut = on ? shut(plan, door) : [];
+  if (cut.length)
+    return doorWords(
+      true,
+      `That is the only way into ${finish(plan)
+        .rooms.find((r) => r.id === cut[0])
+        .the.replace(/^The|^That|^Your/, (m) => m.toLowerCase())}.`,
+    );
+  revise({ ...plan, doors: on ? plan.doors.filter((d) => d !== door) : [...plan.doors, door] });
+}
+/** A change to the drawing that leaves the question on the screen. */
+function revise(next, note) {
+  plan = spread(next);
+  store();
+  redraw();
+  again(note);
+  keys();
+}
+/** Every way out of the home. `from` is the screen to go back to. */
+let origin = 'doors';
+function askWays(from) {
+  origin = from;
+  mode = 'ways';
+  sel = null;
+  cur = 'front';
+  level = sheetOf(room(plan, plan.front.room));
+  wayWords();
+  keys();
+}
+function wayWords(now, note = '') {
+  const n = plan.backs?.length ?? 0,
+    b = cur === 'front' ? null : plan.backs[cur],
+    hey = note && `<i>${note}</i> `,
+    add = (type) => () => addWay(type);
+  TOGGLE = {
+    shut: () =>
+      revise({ ...plan, backs: plan.backs.map((q, i) => (i === cur ? { ...q, shut: !q.shut } : q)) }),
+  };
+  words(
+    {
+      say: b ? `Where is ${GATE[b.type]}?` : n ? 'Any other way out?' : 'Is there another way out?',
+      who: b
+        ? `${hey}Pull it to its place, or touch the wall where it is.${plan.work ? ` While people are inside it is <button type="button" data-k="shut">${b.shut ? 'sometimes locked or blocked' : 'never locked or blocked'}</button>.` : ''}`
+        : `${hey}Pull your front door to the wall where it really is. Then add every other way out.`,
+      kinds: [
+        ...(n < 4
+          ? [
+              ['A back door', undefined, add('door')],
+              ['A fire escape', undefined, add('escape')],
+              ['A balcony', undefined, add('balcony')],
+            ]
+          : []),
+        ...(crowded() ? ['Now showing', ...floors()] : []),
+      ],
       acts: [
-        [doors.some((d) => d.on) ? 'That’s every door' : 'No, that’s all of them', askWindows],
-        ['Back', () => build(plan), true],
+        origin === 'build'
+          ? ['Done', () => resume()]
+          : [n ? 'That’s every way out' : 'No, only the front door', () => askWindows()],
+        ...(b
+          ? [
+              [
+                'Take it away',
+                () => {
+                  const next = drop0(plan, cur);
+                  cur = 'front';
+                  revise(next);
+                },
+                true,
+              ],
+            ]
+          : []),
+        ...(origin === 'build' ? [] : [['Back', () => (inside0().length ? askDoors() : resume()), true]]),
       ],
     },
     now,
   );
 }
-function toggleDoor(item) {
-  item.on = !item.on;
-  plan = { ...plan, doors: item.on ? [...plan.doors, item.door] : plan.doors.filter((d) => d !== item.door) };
-  store();
-  redraw();
-  doorWords(true);
+/** A new way out appears at the likeliest wall: on the floor that is shown, far from the front door. */
+function addWay(type) {
+  const f = plan.front,
+    from = spot(room(plan, f.room), f.side, f.at),
+    all = places(plan, 'back').map((q) => ({ ...q, at: (q.lo + q.hi) / 2 })),
+    here = all.filter((q) => sheetOf(room(plan, q.room)) === level),
+    far = (q) => Math.hypot(...spot(room(plan, q.room), q.side, q.at).map((v, i) => v - from[i])),
+    best = (here.length ? here : all).sort((a, b) => far(b) - far(a))[0];
+  if (!best) return wayWords(true, 'No outer wall has space for it.');
+  cur = plan.backs?.length ?? 0;
+  level = sheetOf(room(plan, best.room));
+  revise(place(plan, 'back', best, undefined, type));
+}
+/** The wall that was touched takes the way out that is being moved. */
+function moveWay(p) {
+  const which = cur === 'front' ? undefined : cur,
+    to = nearest(plan, places(plan, cur === 'front' ? 'front' : 'back', which), p);
+  if (to && to.far < 2.4) return revise(place(plan, cur === 'front' ? 'front' : 'back', to, which));
+  wayWords(true, 'It can stand wherever the wall is dashed.');
 }
 function askWindows(now, note = '') {
   if (mode !== 'windows') {
-    mode = 'windows';
-    sel = null;
+    ask0('windows');
     keys();
   }
   words(
     {
       say: 'Which rooms have a window that opens?',
-      who: `${note && `<i>${note}</i> `}Touch a room to add its window or take it away.`,
-      acts: [
-        ['That’s right', alarms],
-        ['Back', () => (spare(plan).length ? askDoors() : build(plan)), true],
-      ],
+      who: `${note && `<i>${note}</i> `}Touch a room to add its window or take it away. Pull a window to move it.`,
+      kinds: floors(),
+      acts: [onward('That’s right', alarms), ['Back', () => askWays('doors'), true]],
     },
     now,
   );
@@ -1397,42 +1773,43 @@ function toggleWindow(id) {
     was = has(plan),
     next = edit(plan, id, { window: !was });
   if (!was && !has(next)) return askWindows(true, 'That room has no wall to the street.');
-  plan = next;
-  store();
-  redraw();
-  askWindows(true);
+  revise(next);
 }
 function alarms() {
-  mode = 'alarms';
-  sel = null;
+  ask0('alarms');
   alarmWords();
   keys();
 }
 function alarmWords(now) {
   words(
     {
-      say: 'Which rooms have a smoke alarm?',
-      who: 'Touch each one. Not sure it works? Leave it out.',
+      say: plan.work ? 'Where is the fire alarm heard?' : 'Which rooms have a smoke alarm?',
+      who: plan.work
+        ? 'Touch every room where nobody could miss it, with the door shut and the machines running.'
+        : 'Touch each one. Not sure it works? Leave it out.',
+      kinds: floors(),
       acts: [
-        [plan.rooms.some((q) => q.alarm) ? 'That’s all of them' : 'There are none', high],
+        onward(
+          plan.rooms.some((q) => q.alarm)
+            ? 'That’s all of them'
+            : plan.work
+              ? 'There is no alarm'
+              : 'There are none',
+          high,
+        ),
         ['Back', () => askWindows(), true],
       ],
     },
     now,
   );
 }
-function toggleAlarm(id) {
-  plan = edit(plan, id, { alarm: !plan.rooms.find((q) => q.id === id).alarm });
-  store();
-  redraw();
-  alarmWords(true);
-}
+const toggleAlarm = (id) => revise(edit(plan, id, { alarm: !room(plan, id).alarm }));
 function high() {
   mode = 'floor';
   keys();
   words({
     say: 'How high is your front door?',
-    who: 'The last question. It decides who can use a window.',
+    who: 'The last question. It decides who can use a window or a balcony.',
     kinds: [
       ['Street level', 1],
       ['One floor up', 2],
@@ -1450,9 +1827,17 @@ function high() {
     acts: [['Back', alarms, true]],
   });
 }
-function mine() {
-  plan ??= saved();
-  home = finish(plan);
+function mine(p) {
+  plan = p ?? plan ?? saved();
+  const drawn = finish(plan),
+    before = mode;
+  home = arrange(drawn, {
+    asp: view.wide ? (view.W * 0.56) / (view.H * 0.86) : view.W / (view.H * 0.42),
+    gap: 2.4,
+    gain: 1.12,
+  });
+  // the floors slide from where they were drawn to where they fit best
+  glide = LIVE.includes(before) || home === drawn ? null : { t0: performance.now(), drawn };
   mode = 'burn';
   own = true;
   today = fix = carried = null;
@@ -1469,7 +1854,7 @@ function mine() {
 const roomAt = (p, pad = 0) => {
   let best = null,
     near = pad + 1e-6;
-  for (const r of home.rooms) {
+  for (const r of crowded() ? home.rooms.filter((q) => sheetOf(q) === level) : home.rooms) {
     const d = Math.max(r.x - p[0], p[0] - r.x - r.w, r.y - p[1], p[1] - r.y - r.h);
     if (d <= near) {
       near = d;
@@ -1508,10 +1893,104 @@ function take(flap, e) {
   folds.set('r' + plan.next, { a: 2.7, v: 0, to: 0.5 });
   redraw();
 }
-const tabs = flaps(view, { take, toggle: toggleDoor });
+/** Something on the plan was touched that can be moved: a wall, a door, a window, a way out. */
+function grab(item, e) {
+  if (held) return;
+  if (item.what === 'way' && item.which !== cur) {
+    cur = item.which;
+    wayWords(true);
+  }
+  cv.setPointerCapture(e.pointerId);
+  const W = item.what === 'wall' && wall(item.r, item.side);
+  held = {
+    tool: item,
+    base: plan,
+    grip: ruler(e),
+    at: [e.clientX, e.clientY],
+    id: e.pointerId,
+    /** Where it stands now; the finger moves it by as much as it moves itself. */
+    from: W ? W.at : item.what === 'door' ? [item.door.x, item.door.y] : spot(item.r, item.side, item.at),
+    list:
+      item.what === 'way'
+        ? places(
+            plan,
+            item.which === 'front' ? 'front' : 'back',
+            item.which === 'front' ? undefined : item.which,
+          )
+        : item.what === 'window'
+          ? places(plan, 'window', item.room)
+          : null,
+  };
+}
+/** The home with that thing moved as far as the finger has gone. */
+function pushed({ tool, base, grip, from, list }, e) {
+  const d = grip.at(e).map((v, i) => v - grip.o[i]);
+  if (tool.what === 'wall') return shift(base, tool.room, tool.side, from + d[upright(tool.side) ? 0 : 1]);
+  const p = from.map((v, i) => v + d[i]);
+  if (tool.what === 'door')
+    return { ...base, doors: base.doors.map((q) => (q === tool.door ? slide(base, q, p) : q)) };
+  const to = nearest(base, list, p);
+  if (!to) return base;
+  if (tool.what === 'window') return place(base, 'window', to);
+  return place(
+    base,
+    tool.which === 'front' ? 'front' : 'back',
+    to,
+    tool.which === 'front' ? undefined : tool.which,
+  );
+}
+/** A touch that did not turn into a pull. */
+function tap(tool) {
+  if (tool.what === 'door') toggleDoor(tool);
+  else if (tool.what === 'window') toggleWindow(tool.room);
+  else again();
+}
+/** What this screen lets you take hold of. The same list until something changes, so that it is not drawn anew all the time. */
+let gear = [];
+function tools() {
+  const one = crowded(),
+    key = [plan, mode, mode === 'build' && !fresh ? sel : null, cur, one ? level : null];
+  if (gear.key?.every((v, i) => v === key[i])) return gear.items;
+  const at = (id) => room(plan, id);
+  let items = null;
+  if (mode === 'build' && sel && !fresh && plan.rooms.length > 1)
+    items = grips(plan, at(sel)).map((g) => ({ ...g, r: at(sel) }));
+  else if (mode === 'doors') items = inside0();
+  else if (mode === 'windows')
+    items = finish(plan)
+      .rooms.filter((r) => r.window)
+      .map((r) => ({ what: 'window', room: r.id, r: at(r.id), ...r.window }));
+  else if (mode === 'ways') {
+    const which = cur === 'front' ? undefined : cur;
+    items = [
+      ...places(plan, cur === 'front' ? 'front' : 'back', which).map((q) => ({
+        what: 'rail',
+        ...q,
+        r: at(q.room),
+        lo: q.lo - 0.7,
+        hi: q.hi + 0.7,
+      })),
+      ...[['front', plan.front], ...(plan.backs ?? []).map((b, i) => [i, b])].map(([k, e]) => ({
+        what: 'way',
+        which: k,
+        r: at(e.room),
+        ...e,
+        on: k === cur,
+      })),
+    ];
+  }
+  if (one && items) {
+    const here = (id) => sheetOf(at(id)) === level;
+    items = items.filter((i) => here(i.room ?? i.door.a));
+  }
+  gear = { key, items };
+  return items;
+}
+const tabs = flaps(view, { take, grab });
 /** The flap whose room would lie under this point of the bare table. */
 const flapNear = (p) =>
   tabs.list
+    .filter((f) => f.made)
     .filter(({ made: { rect: q } }) => p[0] > q.x && p[0] < q.x + q.w && p[1] > q.y && p[1] < q.y + q.h)
     .map((f) => [Math.hypot(...spot(room(plan, f.room), f.side, f.at, 1).map((v, i) => v - p[i])), f])
     .filter(([d]) => d < 2.4)
@@ -1538,6 +2017,8 @@ cv.addEventListener('pointerdown', (e) => {
   const r = roomAt(p, mode === 'build' ? M : 1);
   if (mode === 'alarms') return r && toggleAlarm(r.id);
   if (mode === 'windows') return r && toggleWindow(r.id);
+  if (mode === 'stairs') return r && stairsAt(r);
+  if (mode === 'ways') return moveWay(p);
   if (mode !== 'build' || held) return;
   if (!r) {
     const near = flapNear(p);
@@ -1553,6 +2034,12 @@ cv.addEventListener('pointermove', (e) => {
   if (!held || held.id !== e.pointerId) return;
   if (Math.hypot(e.clientX - held.at[0], e.clientY - held.at[1]) > 8) held.moved = true;
   if (!held.moved) return;
+  if (held.tool) {
+    const next = pushed(held, e);
+    if (same(next, plan)) return;
+    plan = next;
+    return redraw();
+  }
   held.last = held.flap ? held.grip.at(e) : view.pick(e.clientX, e.clientY);
   const m = unfolded(held);
   if (same(m, held.made)) return;
@@ -1597,6 +2084,12 @@ function drop(e, keep) {
   const h = held;
   held = null;
   cv.style.cursor = '';
+  if (h.tool) {
+    if (!keep) plan = h.base;
+    if (keep && h.moved) return mode === 'build' ? change(plan, true) : revise(plan);
+    redraw();
+    return keep && !h.moved ? tap(h.tool) : undefined;
+  }
   if (keep && h.made) {
     const id = 'r' + plan.next,
       isRoom = h.made.type === 'room';
@@ -1613,6 +2106,7 @@ function drop(e, keep) {
   if (!h.moved) {
     sel = h.from;
     fresh = false;
+    level = sheetOf(room(plan, sel));
     return prompt();
   }
   tabs.nudge();
@@ -1657,12 +2151,36 @@ function around() {
     b = Math.min(home.y, y - g);
   return { x: a, y: b, w: Math.max(home.x + home.w, x + g) - a, h: Math.max(home.y + home.h, y + g) - b };
 }
-/** While rooms are being unfolded: the home with its flaps and the front door's name around it. */
-function bench() {
-  const pad = mode === 'build' ? 1.15 : 0.35,
-    w = Math.max(home.w + 2 * pad, view.wide ? 9.5 : 7.2),
-    h = Math.max(home.h + 2 * pad + 0.5, 6.4);
-  return { x: home.x + home.w / 2 - w / 2, y: home.y + (home.h + 0.5) / 2 - h / 2, w, h };
+/** While rooms are being unfolded: the home with its flaps and the front door's name around it. On a small screen only one floor at a time. */
+function bench(one = crowded()) {
+  // a way out at the side needs space for its name
+  const aside = mode !== 'floor' && [plan.front, ...(plan.backs ?? [])].some((e) => upright(e.side)),
+    pad = mode === 'build' ? (aside ? 1.7 : 1.15) : mode === 'ways' ? (aside ? 2.1 : 1.5) : 0.35,
+    q = one ? bounds(only(plan, level).rooms) : home,
+    w = Math.max(q.w + 2 * pad, view.wide ? 9.5 : 7.2),
+    h = Math.max(q.h + 2 * pad + 0.5, 6.4);
+  return { x: q.x + q.w / 2 - w / 2, y: q.y + (q.h + 0.5) / 2 - h / 2, w, h };
+}
+const bounds = (rooms) => {
+  const x = Math.min(...rooms.map((r) => r.x)),
+    y = Math.min(...rooms.map((r) => r.y));
+  return {
+    x,
+    y,
+    w: Math.max(...rooms.map((r) => r.x + r.w)) - x,
+    h: Math.max(...rooms.map((r) => r.y + r.h)) - y,
+  };
+};
+/** Several floors, and too little space to draw them all big enough for a finger. */
+function crowded() {
+  if (LIVE.includes(mode) || !plan?.rooms.some((r) => sheetOf(r) !== 0)) return false;
+  const q = bounds(plan.rooms);
+  return (
+    Math.min(
+      (view.W * (view.wide ? 0.56 : 1)) / (q.w + 2.3),
+      (view.H * (view.wide ? 0.86 : 0.4)) / (q.h + 2.8),
+    ) < 27
+  );
 }
 /** Where the camera wants to be: the whole home, beside the words on a wide screen, between the words and the buttons on a tall one. */
 function framing() {
@@ -1686,22 +2204,122 @@ function framing() {
     mid = Math.max(top + half, Math.min(end - half, view.H * 0.53));
   return [h.x + h.w / 2, h.y + h.h / 2, far, 0, 1 - (2 * mid) / view.H];
 }
-/** The name of the way in, on the table in front of it. */
+/** The names of the ways out, on the table in front of them. Touch one to move it. */
+const tags = new Map(),
+  hits = (a, b) => a[0] < b[2] - 3 && b[0] < a[2] - 3 && a[1] < b[3] - 3 && b[1] < a[3] - 3,
+  /** A room and the paper around it, as four points on the screen. */
+  onScreen = (r) =>
+    [
+      [r.x - M, r.y - M],
+      [r.x + r.w + M, r.y - M],
+      [r.x + r.w + M, r.y + r.h + M],
+      [r.x - M, r.y + r.h + M],
+    ].map(([x, y]) => view.screen(x, y)),
+  /** Does a box touch this paper? */
+  covers = (q, [l, t, r, b]) => {
+    const inside = ([x, y]) =>
+      q.every(([ax, ay], i) => {
+        const [bx, by] = q[(i + 1) % 4];
+        return (bx - ax) * (y - ay) - (by - ay) * (x - ax) > 0;
+      });
+    return (
+      [l, (l + r) / 2, r].some((x) => [t, (t + b) / 2, b].some((y) => inside([x, y]))) ||
+      q.some(([x, y]) => x > l && x < r && y > t && y < b)
+    );
+  };
 function doormat() {
-  const el = $('way'),
-    on = !LIVE.includes(mode) && plan && !across(plan).length;
-  if (el.hidden === !!on) el.hidden = !on;
-  if (!on) return;
-  const f = plan.front,
-    [x, y] = view.screen(...spot(room(plan, f.room), f.side, f.at, M + 0.08)),
-    y0 = spot(room(plan, f.room), f.side, f.at)[1],
-    beside = plan.rooms.some((r) => r.y + r.h > y0 + 0.5 && r.x < f.at + 3.2 && r.x + r.w > f.at - 3.2);
-  el.classList.toggle(
-    'tight',
-    beside && view.screen(f.at + 1.5, y0)[0] - view.screen(f.at - 1.5, y0)[0] < 92,
-  );
-  el.style.transform = `translate(${x}px, ${y + 6}px) translate(-50%, 0)`;
+  const on = !LIVE.includes(mode) && plan && !across(plan).length && !(mode === 'build' && sel && !fresh),
+    all = on
+      ? [['front', plan.front], ...(plan.backs ?? []).map((b, i) => [i, b])].filter(
+          ([, e]) => !crowded() || sheetOf(room(plan, e.room)) === level,
+        )
+      : [];
+  for (const [k, el] of tags)
+    if (!all.some(([q]) => q === k)) {
+      el.remove();
+      tags.delete(k);
+    }
+  if (!all.length) return;
+  const papers = plan.rooms.filter((r) => !crowded() || sheetOf(r) === level).map(onScreen),
+    taken = [];
+  for (const [k, e] of all) {
+    let el = tags.get(k);
+    if (!el) {
+      el = key('', () => {
+        if (mode !== 'build' && mode !== 'ways') return;
+        const from = mode === 'ways' ? origin : 'build';
+        if (mode === 'build') askWays(from);
+        cur = k;
+        wayWords(true);
+      });
+      el.className = 'way';
+      if (k === 'front') el.id = 'way';
+      el.tabIndex = -1;
+      el.setAttribute('aria-hidden', 'true');
+      $('ways').append(el);
+      tags.set(k, el);
+    }
+    const text = cap(GATE[k === 'front' ? k : e.type].replace('the ', '')),
+      r = room(plan, e.room),
+      far = M + (mode === 'ways' ? 0.85 : 0.08),
+      [x, y] = view.screen(...spot(r, e.side, e.at, far)),
+      [ax, ay] = view.screen(...spot(r, e.side, e.at, M + 0.4)),
+      one = view.screen(1, 0)[0] - view.screen(0, 0)[0];
+    if (el.textContent !== text) el.textContent = text;
+    el.disabled = mode !== 'build' && mode !== 'ways';
+    el.classList.toggle('here', mode === 'ways' && k === cur);
+    // the first place that is free: in front of the door, then to its sides; in one line, then in two
+    let best = null;
+    for (const tight of upright(e.side) ? [true, false] : [false, true]) {
+      el.classList.toggle('tight', tight);
+      const w = el.offsetWidth,
+        h = el.offsetHeight,
+        beside = one * (mode === 'ways' ? 0.95 : 0.2) + 8,
+        // where the paper ends, this far along the wall
+        edge = (d) => view.screen(...spot(r, e.side, e.at + d / one, M + 0.06))[0],
+        tries = {
+          top: [
+            [x - w / 2, y - h - 6],
+            [ax + beside, ay - h],
+            [ax - beside - w, ay - h],
+          ],
+          bottom: [
+            [x - w / 2, y + 6],
+            [ax + beside, ay],
+            [ax - beside - w, ay],
+          ],
+          left: [
+            [x - w - 6, y - h / 2],
+            [Math.min(edge(beside), edge(beside + h)) - w - 3, ay + beside],
+            [Math.min(edge(-beside), edge(-beside - h)) - w - 3, ay - beside - h],
+          ],
+          right: [
+            [x + 6, y - h / 2],
+            [Math.max(edge(beside), edge(beside + h)) + 3, ay + beside],
+            [Math.max(edge(-beside), edge(-beside - h)) + 3, ay - beside - h],
+          ],
+        }[e.side];
+      for (const [i, [l, t]] of tries.entries()) {
+        const box = [l, t, l + w, t + h],
+          off = Math.max(0, 8 - l) + Math.max(0, l + w + 8 - view.W),
+          cost =
+            off * 3 +
+            (papers.some((q) => covers(q, box)) ? 60 : 0) +
+            (taken.some((q) => hits(box, q)) ? 60 : 0) +
+            i +
+            (tight ? 4 : 0);
+        if (!best || cost < best.cost - 0.5) best = { cost, l, t, tight, box };
+      }
+      if (best.cost < 4) break;
+    }
+    el.classList.toggle('tight', best.tight);
+    // on a question about something else a name never covers the plan
+    el.style.visibility = best.cost > 50 && mode !== 'build' && mode !== 'ways' ? 'hidden' : '';
+    taken.push(best.box);
+    el.style.transform = `translate(${Math.max(8, Math.min(view.W - 8 - (best.box[2] - best.box[0]), best.l))}px, ${best.t}px)`;
+  }
 }
+const across0 = () => !LIVE.includes(mode) && !!plan && across(plan).length > 0;
 let was = 0,
   eye = null;
 function frame(now) {
@@ -1709,18 +2327,31 @@ function frame(now) {
     return requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - was) / 1e3);
   was = now;
-  if (!held?.made || held.flap) eye = framing();
+  if (!held || held.flap) eye = framing();
   document.querySelector('main').classList.toggle('dim', !!held?.made && !held.flap);
   eye ??= framing();
   view.look(eye, still ? 1 : 1 - Math.exp(-dt * 7));
   document.body.dataset.mode = mode;
+  if (document.body.dataset.look !== (home.work ? 'work' : 'home')) {
+    document.body.dataset.look = home.work ? 'work' : 'home';
+    view.tone(home.work);
+  }
   document.body.dataset.phase = drill?.phase ?? '';
   tick();
   sign();
   lay();
   door0();
   doormat();
-  tabs.draw({ plan, doors, mode, held: !!held?.made, current: sel, now, still });
+  tabs.draw({
+    plan,
+    mode: across0() ? 'none' : mode,
+    items: LIVE.includes(mode) || !plan ? null : tools(),
+    level: crowded() ? level : null,
+    held: !!held?.made,
+    current: sel,
+    now,
+    still,
+  });
   for (const [id, f] of folds) {
     if (still) f.a = f.to;
     else {
@@ -1759,7 +2390,9 @@ function frame(now) {
   }
   const mid = [home.x + home.w / 2, home.y + home.h / 2];
   let rim = 0;
-  const sheets = (mode === 'sheet' ? [] : home.rooms).map((r) => {
+  const sheets = (
+    mode === 'sheet' ? [] : crowded() ? home.rooms.filter((r) => sheetOf(r) === level) : home.rooms
+  ).map((r) => {
     const s = { rect: rectOf(r) };
     if (front && !fire)
       s.fire =
@@ -1804,7 +2437,7 @@ function frame(now) {
               ? r.window
                 ? 0
                 : 0.42
-              : mode === 'floor' || mode === 'doors'
+              : ['floor', 'doors', 'ways', 'stairs'].includes(mode)
                 ? 0
                 : sel && !held
                   ? r.id === sel
@@ -1816,6 +2449,20 @@ function frame(now) {
       glow.set(r.id, v);
       s.dim = v;
       rim = Math.max(rim, v);
+    }
+    if (fallen?.id === r.id) {
+      // another floor lands on the table
+      const k = still ? 1 : ease((now - fallen.t0 - 200) / 620);
+      s.off = [0, 0, 2.6 * (1 - k)];
+      s.spin = [0, 0, 0.16 * (1 - k)];
+      s.pivot = [r.x + r.w / 2, r.y + r.h / 2];
+      if (k >= 1) fallen = null;
+    }
+    if (glide) {
+      const k = still ? 1 : ease((now - glide.t0) / 700),
+        q = room(glide.drawn, r.id);
+      s.off = [(q.x - r.x) * (1 - k), (r.y - q.y) * (1 - k), 0];
+      if (k >= 1) glide = null;
     }
     const f = folds.get(r.id);
     if (f && r.from) {
@@ -1849,10 +2496,33 @@ function keys() {
     for (const r of home.rooms) add(`Set fire to: ${r.name}`, () => burn(r.id));
     return;
   }
-  const rooms = finish(plan).rooms;
+  const rooms = finish(plan).rooms,
+    name = (id) => rooms.find((r) => r.id === id).name;
   if (mode === 'doors') {
-    for (const d of doors)
-      add(`Door between ${room(home, d.door.a).name} and ${room(home, d.door.b).name}`, () => toggleDoor(d));
+    for (const d of inside0())
+      add(`${d.on ? 'Take out' : 'Add'} the door between ${name(d.door.a)} and ${name(d.door.b)}`, () =>
+        toggleDoor(d),
+      );
+    return;
+  }
+  if (mode === 'ways') {
+    const front0 = cur === 'front',
+      which = front0 ? undefined : cur,
+      what = GATE[front0 ? 'front' : plan.backs[cur].type];
+    (plan.backs ?? []).forEach((b, i) =>
+      add(`Choose ${GATE[b.type]} of ${name(b.room)}`, () => {
+        cur = i;
+        revise(plan);
+      }),
+    );
+    for (const q of places(plan, front0 ? 'front' : 'back', which))
+      add(`Put ${what} in the ${q.side} wall of ${name(q.room)}`, () =>
+        revise(place(plan, front0 ? 'front' : 'back', { ...q, at: (q.lo + q.hi) / 2 }, which)),
+      );
+    return;
+  }
+  if (mode === 'stairs') {
+    for (const r of rooms) add(`Stairs in: ${r.name}`, () => stairsAt(r));
     return;
   }
   for (const r of rooms) {
@@ -1860,6 +2530,22 @@ function keys() {
       add(`${mode === 'alarms' ? 'Smoke alarm' : 'Window'}: ${r.name}`, () =>
         (mode === 'alarms' ? toggleAlarm : toggleWindow)(r.id),
       );
+      if (mode === 'windows' && r.window)
+        for (const q of places(plan, 'window', r.id).filter((w) => w.side !== r.window.side))
+          add(`Move the window of ${r.name} to the ${q.side} wall`, () =>
+            revise(place(plan, 'window', { ...q, at: (q.lo + q.hi) / 2 })),
+          );
+      continue;
+    }
+    if (r.id === sel && !fresh) {
+      for (const s of SIDES)
+        for (const [text, by] of [
+          ['out', 1],
+          ['in', -1],
+        ])
+          add(`Move the ${s} wall of ${r.name} ${text}`, () =>
+            change(shift(plan, r.id, s, wall(r, s).at + out(s) * by), true),
+          );
       continue;
     }
     add(`Choose: ${r.name}`, () => {
@@ -1867,6 +2553,7 @@ function keys() {
       fresh = false;
       redraw();
       prompt();
+      keys();
     });
     for (const s of SIDES) {
       const c = [r.x + r.w / 2, r.y + r.h / 2],
@@ -1891,6 +2578,7 @@ function keys() {
 
 addEventListener('resize', () => {
   view.resize();
+  fit();
   clear();
   view.look(framing());
   paint();
@@ -1930,6 +2618,20 @@ Promise.race([
       return plan;
     },
     at: (x, y) => view.screen(x, y),
+    /** For the checks: where on the screen each thing can be touched. */
+    items: () =>
+      tabs.list
+        .filter((f) => f.what && f.what !== 'rail')
+        .map((f) => ({
+          what: f.what,
+          room: f.room,
+          side: f.side,
+          on: f.on,
+          which: f.which,
+          at: f.door
+            ? view.screen(f.door.x, f.door.y)
+            : view.screen(...spot(f.r, f.side, f.at, f.what === 'way' ? M + 0.35 : 0)),
+        })),
     flaps: () =>
       tabs.list.map((f) => ({
         room: f.room,
@@ -1944,6 +2646,8 @@ Promise.race([
     state: () => ({
       mode,
       sel,
+      level,
+      cur,
       left: mode === 'mend' ? char.size : undefined,
       fire: fire?.id,
       say: $('say').textContent,

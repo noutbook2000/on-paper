@@ -1,10 +1,14 @@
 // The plan itself: blue ink on paper, one picture that the sheet is cut from. `layout` decides where things stand, `drawPlan` inks them.
 import { SIDES, wall, spot, open, upright, out } from './build.js';
 import { M } from './scene.js';
-const INK = '#1a2ad0',
-  PAPER = '#eef3ff',
-  UPSTAIRS = '#c9d6ff',
-  FIRE = '#ff7a1a',
+import { exits } from './core.js';
+/** A home is drawn in ink on white paper. A place of work is a blueprint: the same sheet the other way around. */
+const LOOKS = {
+  home: { ink: '#1a2ad0', paper: '#eef3ff', high: '#c9d6ff' },
+  work: { ink: '#eef3ff', paper: '#1a2ad0', high: '#3547e0' },
+};
+let INK = LOOKS.home.ink;
+const FIRE = '#ff7a1a',
   FONT = (s) => `800 ${s}px "Nunito Sans", "Avenir Next", sans-serif`;
 // what stands in a room: name, width along the wall, depth from the wall, and how far it may shrink
 const THINGS = {
@@ -43,19 +47,58 @@ const THINGS = {
     ['bed', 1.6, 2.4, 0.5],
     ['stand', 0.66, 0.6, 1],
   ],
+  shop: [
+    ['till', 1.7, 0.85, 0.7],
+    ['shelf', 2.6, 0.75, 0.6],
+    ['shelf', 2.6, 0.75, 0.6],
+    ['shelf', 2.2, 0.75, 0.6],
+  ],
+  dining: [
+    ['table', 2, 2, 0.7],
+    ['table', 2, 2, 0.7],
+    ['table', 2, 2, 0.7],
+  ],
+  desk: [
+    ['till', 1.9, 0.85, 0.7],
+    ['sofa', 2.1, 1, 0.7],
+  ],
+  galley: [
+    ['counter', 2.6, 1, 0.6],
+    ['shelf', 2, 0.75, 0.6],
+  ],
+  store: [
+    ['shelf', 2.6, 0.75, 0.5],
+    ['toys', 1.2, 1.2, 0.7],
+    ['shelf', 2.6, 0.75, 0.5],
+  ],
+  rest: [
+    ['seat', 0.75, 1.2, 0.7],
+    ['basin', 0.8, 1.35, 0.6],
+  ],
+  office: [
+    ['writing', 1.8, 1.5, 0.6],
+    ['shelf', 1.8, 0.6, 0.6],
+  ],
+  meet: [['meeting', 2.8, 2, 0.55]],
+  staff: [
+    ['sofa', 2.1, 1, 0.7],
+    ['low', 1.2, 0.55, 0.9],
+  ],
 };
 const cross = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3],
   inside = (r, b) => b[0] >= 0.1 && b[1] >= 0.1 && b[0] + b[2] <= r.w - 0.1 && b[1] + b[3] <= r.h - 0.1;
 
+/** Everything in the outer wall of a room that is not a window. */
+const outer = (r) => [...exits(r), ...(r.shut ?? []), ...(r.balcony ? [r.balcony] : [])];
 /** Where the bed, the name, the furniture and the alarm of a room go, in the room's own coordinates. Keeps doorways clear. */
 export function layout(home, r) {
   if (r.look)
     return { size: r.h < 2 ? 0.52 : 0.56, lines: r.look.split ? r.name.split(' ') : [r.name], ...r.look };
   const ways = home.doors
-    .filter((d) => d.a === r.id || d.b === r.id)
+    .filter((d) => !d.stairs && (d.a === r.id || d.b === r.id))
     .map((d) => [d.x - r.x, d.y - r.y, d.b === r.id && !d.open ? 1.02 : 0.45]);
-  if (r.exit) {
-    const p = spot(r, r.exit.side, r.exit.at);
+  for (const e of outer(r)) {
+    const p = spot(r, e.side, e.at);
     ways.push([p[0] - r.x, p[1] - r.y, 0.5]);
   }
   const clear = ways.map(([x, y, deep]) =>
@@ -101,7 +144,10 @@ export function layout(home, r) {
       taken.push(best.b);
     }
   };
-  const sleeps = home.people.some((p) => p.room === r.id),
+  const sleeps = !home.work && home.people.some((p) => p.room === r.id),
+    here = home.work && home.people.some((p) => p.room === r.id),
+    steps = home.doors.some((d) => d.stairs && (d.a === r.id || d.b === r.id)),
+    whole = r.kind === 'stairs' || r.kind === 'flight',
     usual = THINGS[r.kind] ?? [],
     all = sleeps && !usual.some((t) => t[0] === 'bed') ? [['bed', 1.6, 2.4, 0.5], ...usual] : usual,
     bed = all.find((t) => t[0] === 'bed'),
@@ -131,7 +177,9 @@ export function layout(home, r) {
   let name = null;
   for (const most of bed ? [1, 0.85, 0.7, 0.55, 0.42] : [1]) {
     things.length = taken.length = 0;
+    if (steps && !whole) stand(['flight', 1.9, 0.95, 0.55]);
     if (bed) stand(bed, most);
+    if (here) stand(['who', 0.62, 0.62, 0.8]);
     for (let size = 0.56; size > (bed && most > 0.6 ? 0.39 : 0.27) && !name; size -= 0.04)
       for (const lines of sets) {
         const w = Math.max(...lines.map((t) => t.length)) * size * 0.64,
@@ -159,7 +207,7 @@ export function layout(home, r) {
   }
   const { size, lines, at } = name,
     label = [at[0], at[1] + size * 0.82];
-  if (r.kind === 'stairs')
+  if (whole)
     return {
       size,
       lines,
@@ -196,6 +244,11 @@ export function layout(home, r) {
     tight: name.tight ? 'name' : alarm ? false : 'alarm',
   };
 }
+/** The foot of the stairs in a room. */
+export function landing(home, r) {
+  const f = layout(home, r).things.find((t) => t[0] === 'flight');
+  return f ? [r.x + f[1] + f[3] / 2, r.y + f[2] + f[4] / 2] : [r.x + r.w / 2, r.y + r.h / 2];
+}
 /** Where a sleeper's head lies. */
 export function head(home, id) {
   const p = home.people.find((q) => q.id === id),
@@ -216,7 +269,7 @@ export function head(home, id) {
 }
 /** The middle of the free long side of the bed: where feet touch the floor. */
 export function bedside(home, r) {
-  const b = layout(home, r).things.find((t) => t[0] === 'bed');
+  const b = layout(home, r).things.find((t) => t[0] === 'bed' || t[0] === 'who');
   return b ? [r.x + b[1] + b[3] / 2, r.y + b[2] + b[4] / 2] : [r.x + r.w / 2, r.y + r.h / 2];
 }
 
@@ -341,6 +394,56 @@ const PEN = {
     c.ellipse(w / 2, h * 0.7, w * 0.37, h * 0.28, 0, 0, 7);
     c.stroke();
   },
+  shelf(c, w, h) {
+    box(c, 0, 0, w, h, 0.04);
+    c.lineWidth = 0.04;
+    const n = Math.max(2, Math.round(w / 0.55));
+    for (let i = 1; i < n; i++) line(c, (w * i) / n, 0.08, (w * i) / n, h - 0.08);
+  },
+  till(c, w, h) {
+    box(c, 0, 0, w, h, 0.06);
+    box(c, w * 0.58, h * 0.2, w * 0.28, h * 0.6, 0.06);
+  },
+  seat(c, w, h) {
+    box(c, 0, 0, w, h * 0.3, 0.06);
+    c.beginPath();
+    c.ellipse(w / 2, h * 0.65, w * 0.38, h * 0.33, 0, 0, 7);
+    c.stroke();
+  },
+  writing(c, w, h) {
+    box(c, 0, 0, w, h * 0.52, 0.06);
+    box(c, w * 0.32, h * 0.1, w * 0.36, h * 0.24, 0.05);
+    ring(c, w / 2, h * 0.79, Math.min(h * 0.19, w * 0.2));
+  },
+  meeting(c, w, h) {
+    box(c, w * 0.12, h * 0.24, w * 0.76, h * 0.52, 0.3);
+    for (const x of [0.27, 0.5, 0.73]) for (const y of [0.09, 0.91]) ring(c, w * x, h * y, h * 0.085);
+  },
+  /** Somebody at work. */
+  who(c, w, h, { who, left }) {
+    c.save();
+    c.translate(w / 2, w / 2);
+    // always upright, whichever wall the person stands at
+    const t = c.getTransform();
+    c.rotate(-Math.atan2(t.b, t.a));
+    c.scale(w, w);
+    if (who.some((p) => left.has(p.id))) c.fillStyle = FIRE;
+    c.beginPath();
+    c.arc(0, -0.2, 0.2, 0, 7);
+    c.fill();
+    c.beginPath();
+    c.moveTo(-0.36, 0.42);
+    c.bezierCurveTo(-0.36, -0.06, 0.36, -0.06, 0.36, 0.42);
+    c.closePath();
+    c.fill();
+    c.restore();
+  },
+  /** Stairs to another floor, standing in a room. */
+  flight(c, w, h) {
+    box(c, 0, 0, w, h, 0.04);
+    c.lineWidth = 0.045;
+    for (let i = 1; i < 6; i++) line(c, (w * i) / 6, 0.06, (w * i) / 6, h - 0.06);
+  },
   steps(c, w, h) {
     const long = w >= h,
       L = long ? w : h;
@@ -350,7 +453,12 @@ const PEN = {
   },
 };
 
-export function drawPlan(cv, home, U, { steps = [], left = new Set(), away = null, paper = PAPER } = {}) {
+export function drawPlan(cv, home, U, { steps = [], left = new Set(), away = null, paper } = {}) {
+  // on real paper even a blueprint is blue on white
+  const look = LOOKS[home.work && !paper ? 'work' : 'home'],
+    UPSTAIRS = look.high;
+  INK = look.ink;
+  paper ??= look.paper;
   const org = [home.x - M, home.y - M],
     span = [home.w + 2 * M, home.h + 2 * M];
   U = Math.min(U, 4000 / Math.max(...span));
@@ -385,9 +493,9 @@ export function drawPlan(cv, home, U, { steps = [], left = new Set(), away = nul
     for (const s of SIDES)
       for (const [a, b] of open(home.rooms, r, s)) line(c, ...spot(r, s, a), ...spot(r, s, b));
   const floor = (r) => (r.floor > low ? UPSTAIRS : paper);
-  for (const d of home.doors) door(c, home, d, floor);
+  for (const d of home.doors) if (!d.stairs) door(c, home, d, floor);
   for (const r of home.rooms) {
-    if (r.exit) frontDoor(c, r, floor(r));
+    for (const e of outer(r)) gate(c, r, e, floor(r));
     if (r.window) pane(c, r, floor(r));
   }
   for (const r of home.rooms) {
@@ -411,6 +519,32 @@ export function drawPlan(cv, home, U, { steps = [], left = new Set(), away = nul
         c.fillRect(...hole);
         c.restore();
       }
+    }
+    if (r.check && !r.alarm) {
+      // a flashlight: somebody looks in here
+      const [x, y, k = 0.4] = at.alarm;
+      c.save();
+      c.translate(x, y);
+      c.scale(k / 0.42, k / 0.42);
+      c.rotate(-0.5);
+      c.beginPath();
+      c.moveTo(-0.46, -0.07);
+      c.lineTo(-0.14, -0.07);
+      c.lineTo(0, -0.15);
+      c.lineTo(0, 0.15);
+      c.lineTo(-0.14, 0.07);
+      c.lineTo(-0.46, 0.07);
+      c.closePath();
+      c.fill();
+      c.globalAlpha = 0.4;
+      c.beginPath();
+      c.moveTo(0.05, -0.15);
+      c.lineTo(0.5, -0.36);
+      c.lineTo(0.5, 0.36);
+      c.lineTo(0.05, 0.15);
+      c.closePath();
+      c.fill();
+      c.restore();
     }
     if (r.alarm) {
       const [x, y, k = 0.4] = at.alarm;
@@ -481,14 +615,32 @@ function onWall(c, r, { side, at }, ink) {
   ink();
   c.restore();
 }
-const frontDoor = (c, r, fill) =>
-  onWall(c, r, r.exit, () => {
+/** A way out in the wall: the front door, a back door, a fire escape or a balcony. A locked one has a bar across it. */
+const gate = (c, r, e, fill) =>
+  onWall(c, r, e, () => {
+    const w = e.back ? 0.55 : 0.7;
     c.fillStyle = fill;
-    c.fillRect(-0.7, -0.3, 1.4, 0.6);
     c.lineCap = 'round';
+    if (e.shut) {
+      c.fillRect(-w, -0.12, 2 * w, 0.24);
+      c.lineWidth = 0.05;
+      c.strokeRect(-w, -0.12, 2 * w, 0.24);
+      c.lineWidth = 0.13;
+      line(c, -w - 0.12, 0.3, w + 0.12, 0.3);
+      return;
+    }
+    c.fillRect(-w, -0.3, 2 * w, 0.6);
     c.lineWidth = 0.1;
-    line(c, -0.7, 0, -0.7, 0.4);
-    line(c, 0.7, 0, 0.7, 0.4);
+    line(c, -w, 0, -w, e.back === 'balcony' || e.back === 'escape' ? 0.14 : 0.4);
+    line(c, w, 0, w, e.back === 'balcony' || e.back === 'escape' ? 0.14 : 0.4);
+    if (e.back === 'balcony' || e.back === 'escape') {
+      c.lineCap = 'butt';
+      c.lineWidth = 0.06;
+      c.strokeRect(-1.05, 0.17, 2.1, 0.28);
+      c.lineWidth = e.back === 'escape' ? 0.045 : 0.035;
+      if (e.back === 'escape') for (let x = -0.85; x < 0.9; x += 0.17) line(c, x, 0.17, x, 0.45);
+      else for (let x = -0.79; x < 0.9; x += 0.263) line(c, x, 0.35, x, 0.45);
+    }
   });
 const pane = (c, r, fill) =>
   onWall(c, r, r.window, () => {

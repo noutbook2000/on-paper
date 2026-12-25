@@ -9,6 +9,22 @@
   --paper: #eef3ff;
   --ink: #1a2ad0;
   --fire: #ff7a1a;
+  --flap: #d2ddff;
+  --shade: #b9c8fb;
+  --lit: #fff;
+  --veil: #ffffff1f;
+}
+/* a place of work is a blueprint on a white table: the same colors the other way around */
+body[data-look='work'] {
+  --night: #e6ecff;
+  --paper: #1a2ad0;
+  --ink: #eef3ff;
+  --fire: #d94f00;
+  --flap: #4a5cea;
+  --shade: #6b7af2;
+  --lit: #1a2ad0;
+  --veil: #1a2ad01c;
+  --scrap: #fff;
 }
 * {
   box-sizing: border-box;
@@ -52,7 +68,7 @@ main {
 }
 h1 {
   font-weight: 880;
-  font-size: clamp(38px, 4.7vw, 88px);
+  font-size: calc(var(--fit, 1) * clamp(38px, 4.7vw, 88px));
   line-height: 0.95;
   letter-spacing: -0.035em;
   text-wrap: balance;
@@ -63,7 +79,7 @@ h1 b {
 }
 p {
   margin-top: 1.9vw;
-  font-size: clamp(19px, 1.75vw, 30px);
+  font-size: max(16px, calc(var(--fit, 1) * clamp(19px, 1.75vw, 30px)));
   line-height: 1.32;
   font-weight: 520;
   text-wrap: pretty;
@@ -122,7 +138,7 @@ p button:hover,
   padding: 0.14em 0.32em;
 }
 #kinds button:not([aria-pressed='true']):hover {
-  background: #ffffff1f;
+  background: var(--veil);
 }
 #kinds [aria-pressed='true'] {
   background: var(--paper);
@@ -208,19 +224,19 @@ body:not([data-mode='burn']) #match {
   fill: transparent;
 }
 #flaps .flap .body {
-  fill: #d2ddff;
-  stroke: #d2ddff;
+  fill: var(--flap);
+  stroke: var(--flap);
   stroke-width: 3;
   stroke-linejoin: round;
 }
 #flaps .flap[data-side='right'] .body,
 #flaps .flap[data-side='bottom'] .body {
-  fill: #b9c8fb;
-  stroke: #b9c8fb;
+  fill: var(--shade);
+  stroke: var(--shade);
 }
 #flaps .flap:hover .body {
-  fill: #fff;
-  stroke: #fff;
+  fill: var(--lit);
+  stroke: var(--lit);
 }
 #flaps .fold {
   stroke: var(--ink);
@@ -235,26 +251,73 @@ body:not([data-mode='burn']) #match {
   stroke-dasharray: 5 4;
 }
 #flaps .door[data-on='yes'] .body {
-  opacity: 0;
+  fill: none;
+  stroke-dasharray: none;
 }
-#way {
+/* what can be pulled on the plan: walls, windows and the mats in front of the ways out */
+#flaps .grip .body,
+#flaps .frame .body {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+#flaps .grip:hover .body {
+  fill: var(--lit);
+}
+#flaps .grip {
+  cursor: ns-resize;
+}
+#flaps .grip[data-side='x'] {
+  cursor: ew-resize;
+}
+#flaps .frame .body {
+  fill: none;
+}
+#flaps .door,
+#flaps .frame,
+#flaps .mat {
+  cursor: grab;
+}
+#flaps .mat .body {
+  fill: none;
+  stroke: var(--paper);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+#flaps .mat[data-on='yes'] .body {
+  fill: var(--paper);
+}
+#flaps .rail {
+  pointer-events: none;
+}
+#flaps .rail .fold {
+  stroke: var(--paper);
+  stroke-width: 3;
+  stroke-dasharray: 7 6;
+}
+#ways button {
   position: fixed;
   left: 0;
   top: 0;
-  pointer-events: none;
   font-size: clamp(16px, 1.3vw, 22px);
   font-weight: 740;
   white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.2em;
 }
-#way.tight {
+#ways button:disabled {
+  color: inherit;
+  text-decoration: none;
+  pointer-events: none;
+}
+#ways .tight {
   white-space: normal;
   width: min-content;
-  line-height: 1.05;
+  line-height: 1.1;
   text-align: center;
   font-size: 14px;
-}
-#way[hidden] {
-  display: none;
 }
 #thing,
 #ghost,
@@ -435,11 +498,11 @@ p span + span {
     gap: 12px;
   }
   h1 {
-    font-size: clamp(34px, 10.2vw, 64px);
+    font-size: calc(var(--fit, 1) * clamp(34px, 10.2vw, 64px));
   }
   p {
     margin-top: 12px;
-    font-size: 19px;
+    font-size: max(16px, calc(var(--fit, 1) * 19px));
   }
   #hand {
     gap: 14px;
@@ -477,4 +540,12 @@ p span + span {
   #page {
     animation: none;
   }
+}
+
+/* a place of work answers room by room, one line each */
+#who > span {
+  display: block;
+}
+#who > span + span {
+  margin-top: 0.3em;
 }

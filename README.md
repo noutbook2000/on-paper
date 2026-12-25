@@ -1,6 +1,6 @@
 # On Paper
 
-**Burn your home down. On paper.** Draw a plan of your home, touch a room to set it on fire, and see who can't get out. Then change the answer.
+**Burn your home down. On paper.** Draw a plan of your home or the place where you work, touch a room to set it on fire, and see who can't get out. Then change the answer.
 
 [Try it](https://on-paper.amplify.app). It needs no account, and your plan stays on your device.
 
@@ -10,13 +10,19 @@ A drawn escape plan doesn't answer back. You can mark two ways out of every room
 
 ## What it does
 
-1. **Draw.** Start at the front door and touch the paper flaps: each one unfolds a room. Say who sleeps where, then touch the rooms that have a window and a smoke alarm.
+1. **Draw.** Start at the front door and touch the paper flaps: each one unfolds a room. Pull a wall, a door, or a window to where it really is. Add a back door, a fire escape, a balcony, or another floor. Then say who sleeps where, and touch the rooms that have a smoke alarm.
 2. **Burn.** Touch any room. The rooms it cuts off fall from the sheet, and the people left behind turn orange.
 3. **Fix.** On Paper suggests one change at a time, starting with the one that stops somebody from being left behind.
 4. **Drill.** Pick a meeting place and lock the phone. The alarm rings, the clock runs, and you touch each name as they arrive.
 5. **Print.** One page for the fridge, with the ways out, what to buy, and who wakes whom.
 
-![Drawing a home: paper flaps stick out of every wall where another room could go.](docs/drawing.jpg)
+![Drawing an apartment with a balcony and a fire escape: paper flaps stick out of every wall where another room could go.](docs/drawing.jpg)
+
+## Where you work
+
+A shop, a café, or an office gets a sheet of its own, white on blue. Nobody sleeps there, so the questions are different: who hears the alarm, who checks the storeroom, and is the back door ever locked while people are inside?
+
+![A fire in the dining room of a café. Nothing warns whoever is in the restroom.](docs/work.jpg)
 
 ## How it decides
 
@@ -26,8 +32,11 @@ The rules are simple and strict on purpose. They are all in [`public/core.js`](p
 - Nobody wakes up unless an alarm rings. An alarm rings for a fire in its own room, on its own floor, or on a floor below it. If the fire starts in your own bedroom, only an alarm in that room wakes you.
 - Small children and older adults need somebody to reach them, unless they have practiced getting out alone.
 - A window is a way out on the ground floor, or on the next two floors with an escape ladder. It has to face the street, not a closed yard.
+- A back door or a fire escape is a way out like the front door. A balcony is one only when it's low enough. Higher up, it's a place to wait and be seen.
+- Smoke climbs open stairs, but it doesn't go down them.
+- At work, people get out when they hear the alarm or when it's somebody's job to check their room. A door that is sometimes locked doesn't count.
 
-On Paper doesn't predict flames, smoke, or seconds, and it is not a substitute for advice from your fire department. The rules follow the [escape planning advice from NFPA](https://www.nfpa.org/education-and-research/home-fire-safety/escape-planning).
+On Paper doesn't predict flames, smoke, or seconds, and it is not a substitute for advice from your fire department. A business may also need an evacuation plan by law, and this page doesn't replace it. The rules follow the [escape planning advice from NFPA](https://www.nfpa.org/education-and-research/home-fire-safety/escape-planning).
 
 ## Run it
 
@@ -35,21 +44,21 @@ You need Node.js 22 or newer. There is nothing to install and nothing to build.
 
 ```bash
 npm start        # the site on http://localhost:5197
-npm test         # the rules, in about two seconds
-npm run check    # the whole site in a real Chrome, in about three minutes
+npm test         # the rules, in about five seconds
+npm run check    # the whole site in a real Chrome, in about five minutes
 ```
 
 `npm run check` looks for Chrome in the usual places. Set `CHROME` to its path if it's somewhere else, or `SITE` to an address to check a deployed copy.
 
 ## How it's tested
 
-The rules are written twice, the second time in a different way and only for the tests. `npm test` builds 8,000 random homes, burns every room in each one, and compares both answers for every sleeper: 143,068 outcomes. Other tests check that:
+The rules are written twice, the second time in a different way and only for the tests. `npm test` builds 14,000 random homes and 6,000 workplaces, burns every room in each one, and compares both answers for every person: 457,203 outcomes. Other tests check that:
 
 - no suggested change ever leaves anybody worse off
-- however a home is drawn, its front door leads outside and every window that counts faces the street
+- however a home is drawn, and whatever is moved in it afterward, its front door leads outside and every window that counts faces the street
 - the drill file is silent until the right moment, then beeps like a smoke alarm
 
-The browser checks draw homes with a mouse and with a finger, make every wrong move they can think of, walk out of every screen, run whole drills, and print the page on A4 and US Letter.
+The browser checks draw homes and a shop with a mouse and with a finger, pull every wall and door, make every wrong move they can think of, walk out of every screen, run whole drills, and print the page on A4 and US Letter.
 
 ## The alarm on a locked phone
 
@@ -61,6 +70,7 @@ A locked phone puts a web page to sleep, and its timers sleep too. So the drill 
 | --- | --- |
 | `public/core.js` | The fire rules, and which change helps most |
 | `public/build.js`, `flaps.js` | Drawing a home room by room |
+| `public/move.js` | Moving walls, doors, windows, and ways out |
 | `public/draw.js`, `sheet.js` | The plan in ink, and the page for the fridge |
 | `public/scene.js`, `flat.js` | The paper and the fire in WebGL 2, and the flat version for browsers without it |
 | `public/drill.js`, `mend.js` | The night drill, and the words for each change |
@@ -75,7 +85,7 @@ The site is plain files, so any web server can host it. This one runs on AWS Amp
 ## What it can't do
 
 - It doesn't know whether an alarm can be heard through a closed door.
-- Rooms are rectangles, and there are no basements.
+- Rooms are rectangles, and a home has four levels at most: one down and two up from the front door.
 - It hasn't been tested with families yet.
 
 ## License

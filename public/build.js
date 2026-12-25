@@ -49,8 +49,31 @@ export const KINDS = {
     sleep: ['adult'],
   },
   stairs: { name: 'Stairs up', the: 'The staircase', ask: 'the way upstairs' },
+  flight: { name: 'Stairs', the: 'The staircase', ask: 'the staircase' },
   other: { name: 'Another room', the: 'That room', ask: 'another room', window: true },
 };
+/** Rooms where people work. Nobody sleeps here, so in every room somebody may be up and about; `on` is how you say where they are. */
+export const WORK = {
+  shop: { name: 'Shop floor', the: 'The shop floor', ask: 'the shop floor', on: 'on' },
+  dining: { name: 'Dining room', the: 'The dining room', ask: 'the dining room' },
+  desk: { name: 'Reception', the: 'The reception', ask: 'the reception', on: 'at' },
+  galley: { name: 'Kitchen', the: 'The kitchen', ask: 'the kitchen', on: 'in' },
+  store: { name: 'Storeroom', the: 'The storeroom', ask: 'the storeroom' },
+  rest: { name: 'Restroom', the: 'The restroom', ask: 'a restroom' },
+  office: { name: 'Office', the: 'The office', ask: 'an office', window: true },
+  meet: { name: 'Meeting room', the: 'The meeting room', ask: 'a meeting room', window: true },
+  staff: { name: 'Staff room', the: 'The staff room', ask: 'the staff room', window: true },
+  way: { name: 'Hallway', the: 'The hallway', ask: 'a hallway', empty: true },
+  flight: { ...KINDS.flight, empty: true },
+  space: { name: 'Another room', the: 'That room', ask: 'another room', window: true },
+};
+/** What each kind of place usually has, the room behind the front door first. */
+export const PLACES = {
+  shop: { name: 'A shop', of: 'shop', rooms: ['shop', 'store', 'rest', 'office', 'staff'] },
+  cafe: { name: 'A café or restaurant', of: 'café', rooms: ['dining', 'galley', 'store', 'rest', 'office'] },
+  office: { name: 'An office', of: 'office', rooms: ['desk', 'office', 'meet', 'galley', 'rest'] },
+};
+const kindOf = (k) => KINDS[k] ?? WORK[k];
 const WHO = {
     you: ['You', 'another adult', 'one more adult'],
     partner: ['your partner', 'another partner'],
@@ -60,6 +83,7 @@ const WHO = {
   },
   HELP = new Set(['child', 'elder']);
 export const SIDES = ['top', 'right', 'bottom', 'left'],
+  ACROSS = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' },
   upright = (side) => side === 'left' || side === 'right',
   out = (side) => (side === 'top' || side === 'left' ? -1 : 1);
 /** The wall of a room: where it stands (`at`) and how far it runs (`lo`..`hi`). */
@@ -72,36 +96,82 @@ export const spot = (r, side, along, off = 0) => {
     n = w.at + out(side) * off;
   return upright(side) ? [n, along] : [along, n];
 };
-const E = 1e-6,
+export const E = 1e-6,
   DOOR = 0.7,
   clamp = (v, a, b) => Math.max(a, Math.min(b, v)),
   hit = (a, b) => a.x < b.x + b.w - E && b.x < a.x + a.w - E && a.y < b.y + b.h - E && b.y < a.y + a.h - E,
   holds = (r, [x, y]) => x > r.x + E && x < r.x + r.w - E && y > r.y + E && y < r.y + r.h - E;
 
 export const MOST = 18;
-export const start = () => ({
-  rooms: [{ id: 'r1', kind: 'hall', x: 0, y: 0, w: 4, h: 3 }],
+export const STOREY = { [-1]: 'Downstairs', 1: 'Upstairs', 2: 'Top floor' };
+/** A home starts with its hall, a place of work (`work`: which one) with the room its visitors see. */
+export const start = (work) => ({
+  ...(work && { work }),
+  rooms: [
+    work
+      ? { id: 'r1', kind: PLACES[work].rooms[0], x: 0, y: 0, w: 5, h: 4 }
+      : { id: 'r1', kind: 'hall', x: 0, y: 0, w: 4, h: 3 },
+  ],
   doors: [],
-  front: { room: 'r1', side: 'bottom', at: 2 },
+  front: { room: 'r1', side: 'bottom', at: work ? 2.5 : 2 },
   base: 1,
   next: 2,
 });
-/** The way to the front door: from the threshold straight out, without end. A home may stand on both sides of it, never across it. */
-function street(plan, half = 2) {
-  const { room, side, at } = plan.front,
-    r = plan.rooms.find((q) => q.id === room),
+/** Every floor is a sheet of its own: 0 is the first one drawn, 1 the one above it. Sheets lie side by side on the table and never touch. */
+export const sheetOf = (r) => r.sheet ?? 0;
+/** The home as if only that sheet existed. */
+export function only(plan, sheet) {
+  const here = (id) => plan.rooms.some((r) => r.id === id && sheetOf(r) === sheet);
+  return {
+    ...plan,
+    rooms: plan.rooms.filter((r) => sheetOf(r) === sheet),
+    front: here(plan.front.room) ? plan.front : null,
+    backs: (plan.backs ?? []).filter((b) => here(b.room)),
+  };
+}
+/** The ground in front of a door that leads outside, `half` to each side and `deep` away from the wall. */
+export function ground(plan, { room, side, at }, half, deep) {
+  const r = plan.rooms.find((q) => q.id === room),
     [a, b] = spot(r, side, at - half),
-    [c, d] = spot(r, side, at + half, 500);
+    [c, d] = spot(r, side, at + half, deep);
   return { x: Math.min(a, c), y: Math.min(b, d), w: Math.abs(c - a), h: Math.abs(d - b) };
 }
+/** The way to the front door: from the threshold straight out, without end. A home may stand on both sides of it, never across it. */
+export const street = (plan, half = 2) => ground(plan, plan.front, half, 500);
+/** Everything on this sheet that a new room has to keep off: the other rooms, the way to the front door, the step behind each back door. */
+const kept = (here) => [
+  ...here.rooms,
+  ...(here.front ? [street(here)] : []),
+  ...here.backs.map((b) => ground(here, b, 1, STEP)),
+];
+export const STEP = 1.4;
+/** Whether every back door on this sheet leads outside, and not into a yard with rooms all around it. */
+export function leads(here) {
+  if (!here.backs.length) return true;
+  const air = sky(here.rooms);
+  return here.backs.every(({ room, side, at }) =>
+    air.free(
+      spot(
+        here.rooms.find((r) => r.id === room),
+        side,
+        at,
+        NEAR,
+      ),
+    ),
+  );
+}
 /** Rooms that stand across the way in. Only homes drawn before that was forbidden have any. */
-export const across = (plan) => plan.rooms.filter((r) => hit(r, street(plan, 0.8))).map((r) => r.id);
+export function across(plan) {
+  const { sheet = 0 } = plan.rooms.find((r) => r.id === plan.front.room);
+  return plan.rooms.filter((r) => sheetOf(r) === sheet && hit(r, street(plan, 0.8))).map((r) => r.id);
+}
 
 /** What a drag from `p0` (inside `from`) to `p` would make right now: a new room, a door into a room that is already there, or nothing. */
 export function pull(plan, from, p0, p) {
   const a = plan.rooms.find((r) => r.id === from);
   if (!a || holds(a, p)) return null;
-  const full = plan.rooms.length >= MOST;
+  const full = plan.rooms.length >= MOST,
+    here = only(plan, sheetOf(a));
   const dx = p[0] - p0[0],
     dy = p[1] - p0[1];
   let side = null,
@@ -127,10 +197,10 @@ export function pull(plan, from, p0, p) {
     far = ((V ? p[0] : p[1]) - W.at) * dir,
     along = V ? p[1] : p[0];
   if (far < 0.35) return null;
-  const by = plan.rooms.find((r) => r !== a && holds(r, spot(a, side, g, 0.2)));
+  const by = here.rooms.find((r) => r !== a && holds(r, spot(a, side, g, 0.2)));
   if (by) {
     const B = wall(by, side),
-      face = wall(by, { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[side]);
+      face = wall(by, ACROSS[side]);
     if (Math.abs(face.at - W.at) > 0.01) return null;
     const lo = Math.max(W.lo, B.lo) + DOOR,
       hi = Math.min(W.hi, B.hi) - DOOR;
@@ -138,8 +208,8 @@ export function pull(plan, from, p0, p) {
     return { type: 'door', door: doorAt(a, by, side, clamp(g, lo, hi)) };
   }
   if (full) return null;
-  const lines = plan.rooms.flatMap((r) => (V ? [r.y, r.y + r.h] : [r.x, r.x + r.w])),
-    deep = plan.rooms.flatMap((r) => (V ? [r.x, r.x + r.w] : [r.y, r.y + r.h])).map((v) => (v - W.at) * dir),
+  const lines = here.rooms.flatMap((r) => (V ? [r.y, r.y + r.h] : [r.x, r.x + r.w])),
+    deep = here.rooms.flatMap((r) => (V ? [r.x, r.x + r.w] : [r.y, r.y + r.h])).map((v) => (v - W.at) * dir),
     snap = (v, l, near = 0.7) => {
       const c = l.filter((q) => Math.abs(q - v) < near).sort((m, n) => Math.abs(m - v) - Math.abs(n - v))[0];
       return c ?? Math.round(v * 2) / 2;
@@ -162,7 +232,7 @@ export function pull(plan, from, p0, p) {
   };
   for (let k = 0; k < 60; k++) {
     const r = rect(),
-      o = [...plan.rooms, street(plan)].find((q) => hit(q, r));
+      o = kept(here).find((q) => hit(q, r));
     if (!o) break;
     const ol = V ? o.y : o.x,
       oh = ol + (V ? o.h : o.w);
@@ -172,26 +242,24 @@ export function pull(plan, from, p0, p) {
     if (depth < 2 * DOOR - E) return null;
   }
   if (depth < 2 * DOOR - E || hi - lo < 2 * DOOR - E) return null;
-  const box = close(plan, rect(), side);
-  if ([...plan.rooms, street(plan)].some((q) => hit(q, box))) return null;
+  const box = close(here, rect(), side);
+  if (kept(here).some((q) => hit(q, box))) return null;
+  if (!leads({ ...here, rooms: [...here.rooms, box] })) return null;
   return { type: 'room', rect: box, side, from, at: g };
 }
 /** No slivers of nothing between two rooms: a gap narrower than a cupboard is closed. */
-function close(plan, box, side) {
+function close(here, box, side) {
   let b = { ...box };
   for (const s of SIDES) {
-    if (s === { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[side]) continue;
+    if (s === ACROSS[side]) continue;
     const W = wall(b, s),
       V = upright(s),
-      gaps = plan.rooms
+      gaps = here.rooms
         .filter((q) => {
           const [lo, hi] = V ? [q.y, q.y + q.h] : [q.x, q.x + q.w];
           return lo < W.hi - E && hi > W.lo + E;
         })
-        .map(
-          (q) =>
-            (wall(q, { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[s]).at - W.at) * out(s),
-        )
+        .map((q) => (wall(q, ACROSS[s]).at - W.at) * out(s))
         .filter((v) => v > -E);
     const gap = Math.min(...gaps);
     if (gap < E || gap > 0.9) continue;
@@ -203,7 +271,7 @@ function close(plan, box, side) {
       n.h += gap;
       if (s === 'top') n.y -= gap;
     }
-    if (![...plan.rooms, street(plan)].some((q) => hit(q, n))) b = n;
+    if (!kept(here).some((q) => hit(q, n))) b = n;
   }
   return b;
 }
@@ -224,6 +292,7 @@ export function commit(plan, made, kind) {
       kind: kind ?? guess(plan, made),
       from: a.id,
       side: made.side,
+      ...(a.sheet && { sheet: a.sheet }),
       ...made.rect,
     };
   return {
@@ -233,13 +302,99 @@ export function commit(plan, made, kind) {
     doors: [...plan.doors, doorAt(a, room, made.side, made.at)],
   };
 }
+const GAP = 3;
+/** Another floor on a sheet of its own, joined by stairs to the room `id`. `step` is 1 for up and -1 for down. */
+export function storey(plan, id, step) {
+  const from = plan.rooms.find((r) => r.id === id),
+    sheet = sheetOf(from) + step;
+  if (!STOREY[sheet] || plan.rooms.length >= MOST || plan.rooms.some((r) => sheetOf(r) === sheet))
+    return null;
+  const room = {
+    id: 'r' + plan.next,
+    kind: plan.work ? 'way' : 'hall',
+    sheet,
+    x: from.x + from.w / 2 - 2,
+    y: from.y,
+    w: 4,
+    h: 3,
+  };
+  return spread({
+    ...plan,
+    next: plan.next + 1,
+    rooms: [...plan.rooms, room],
+    doors: [...plan.doors, { a: id, b: room.id, stairs: true }],
+  });
+}
+const bounds = (rooms) => [
+  Math.min(...rooms.map((r) => r.x)),
+  Math.min(...rooms.map((r) => r.y)),
+  Math.max(...rooms.map((r) => r.x + r.w)),
+  Math.max(...rooms.map((r) => r.y + r.h)),
+];
+/** Lays the sheets next to each other: behind the first one if it is wide, beside it if it is deep, and never in front of the front door. A sheet only moves when it has to. */
+export function spread(plan) {
+  const sheets = [1, 2, -1].filter((k) => plan.rooms.some((r) => sheetOf(r) === k));
+  if (!sheets.length) return plan;
+  const first = bounds(only(plan, 0).rooms),
+    wide = first[2] - first[0] >= first[3] - first[1],
+    away = plan.front.side,
+    ways = (wide ? ['top', 'bottom', 'right', 'left'] : ['right', 'left', 'top', 'bottom']).filter(
+      (s) => s !== away,
+    ),
+    lay = { ...plan.lay };
+  let next = plan;
+  const done = [first];
+  for (const k of sheets) {
+    const box = bounds(only(next, k).rooms),
+      side =
+        lay[k] && lay[k] !== away && !sheets.some((q) => q !== k && lay[q] === lay[k] && k !== 2)
+          ? lay[k]
+          : ways.find((s) => !sheets.some((q) => q !== k && lay[q] === s)),
+      V = upright(side),
+      dir = out(side),
+      far = done.map((d) => (dir > 0 ? (V ? d[2] : d[3]) : V ? d[0] : d[1])),
+      edge = (dir > 0 ? Math.max(...far) : Math.min(...far)) + dir * GAP,
+      near = V ? (dir > 0 ? box[0] : box[2]) : dir > 0 ? box[1] : box[3],
+      // across the way it only has to stay level with the first sheet
+      [lo, hi, a, b] = V ? [box[1], box[3], first[1], first[3]] : [box[0], box[2], first[0], first[2]],
+      drift = Math.round((a + b - lo - hi) * 1) / 2,
+      off = Math.abs(drift) > Math.abs(b - a - hi + lo) / 2 + 0.5 ? drift : 0;
+    lay[k] = side;
+    const [dx, dy] = V ? [edge - near, off] : [off, edge - near];
+    next = carry(next, k, dx, dy);
+    done.push([box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy]);
+  }
+  return { ...next, lay };
+}
+/** The home with one sheet pushed over the table. */
+function carry(plan, sheet, dx, dy) {
+  if (Math.abs(dx) < E && Math.abs(dy) < E) return plan;
+  const on = new Set(plan.rooms.filter((r) => sheetOf(r) === sheet).map((r) => r.id)),
+    along = (e) => ({ ...e, at: e.at + (upright(e.side) ? dy : dx) });
+  return {
+    ...plan,
+    rooms: plan.rooms.map((r) =>
+      on.has(r.id) ? { ...r, x: r.x + dx, y: r.y + dy, ...(r.glass && { glass: along(r.glass) }) } : r,
+    ),
+    doors: plan.doors.map((d) => (!d.stairs && on.has(d.a) ? { ...d, x: d.x + dx, y: d.y + dy } : d)),
+    front: on.has(plan.front.room) ? along(plan.front) : plan.front,
+    ...(plan.backs && { backs: plan.backs.map((b) => (on.has(b.room) ? along(b) : b)) }),
+  };
+}
 /** The likeliest room nobody has drawn yet, so most taps are not needed. */
 export function guess(plan, made) {
   const has = (k) => plan.rooms.some((r) => r.kind === k),
     up = plan.rooms.find((r) => r.id === made.from)?.kind === 'stairs',
     long = Math.max(made.rect.w, made.rect.h) / Math.min(made.rect.w, made.rect.h) > 2.6;
+  if (plan.work) {
+    if (plan.rooms.length > 2 && long && !has('way')) return 'way';
+    return PLACES[plan.work].rooms.find((k) => !has(k)) ?? 'space';
+  }
   if (!has('hall') && (long || up)) return 'hall';
-  const list = up ? ['ours', 'bath', 'kid'] : ['living', 'kitchen', 'ours', 'bath', 'kid'];
+  const list =
+    up || plan.rooms.find((r) => r.id === made.from)?.sheet
+      ? ['ours', 'bath', 'kid']
+      : ['living', 'kitchen', 'ours', 'bath', 'kid'];
   if (has('mine')) list.splice(list.indexOf('ours'), 1);
   return list.find((k) => !has(k)) ?? 'other';
 }
@@ -247,35 +402,29 @@ export const edit = (plan, id, change) => ({
   ...plan,
   rooms: plan.rooms.map((r) => (r.id === id ? { ...r, ...change } : r)),
 });
-/** Takes a room away together with everything that hung on it. */
+/** Takes a room away together with everything that hung on it. The room behind the front door stays. */
 export function remove(plan, id) {
   if (id === plan.front.room) return plan;
-  const rooms = plan.rooms.filter((r) => r.id !== id),
-    doors = plan.doors.filter((d) => d.a !== id && d.b !== id),
+  const doors = plan.doors.filter((d) => d.a !== id && d.b !== id),
     keep = new Set([plan.front.room]);
   for (let grown = true; grown;) {
     grown = false;
     for (const d of doors)
       if (keep.has(d.a) !== keep.has(d.b)) {
-        keep.add(d.a);
-        keep.add(d.b);
+        keep.add(d.a).add(d.b);
         grown = true;
       }
   }
-  const left = rooms.filter((r) => keep.has(r.id));
   return {
     ...plan,
-    rooms: left.map((r) =>
-      r.from && !keep.has(r.from)
-        ? {
-            ...r,
-            from: doors
-              .map((d) => (d.a === r.id ? d.b : d.b === r.id ? d.a : null))
-              .find((x) => x && keep.has(x)),
-          }
-        : r,
-    ),
+    // a room's floor comes from the rooms it was unfolded from: where that chain is cut, the floor is written down
+    rooms: plan.rooms
+      .filter((r) => keep.has(r.id))
+      .map((r) =>
+        r.from && !keep.has(r.from) ? { ...r, from: undefined, up: rise(plan, r) - sheetOf(r) } : r,
+      ),
     doors: doors.filter((d) => keep.has(d.a) && keep.has(d.b)),
+    ...(plan.backs && { backs: plan.backs.filter((b) => keep.has(b.room)) }),
   };
 }
 /** How many rooms go when this one is taken away: itself and whatever can only be entered through it. */
@@ -290,7 +439,7 @@ export function spare(plan) {
       if (known(a, b) || floorOf(plan, a) !== floorOf(plan, b)) return;
       for (const side of SIDES) {
         const A = wall(a, side),
-          B = wall(b, { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[side]),
+          B = wall(b, ACROSS[side]),
           lo = Math.max(A.lo, B.lo),
           hi = Math.min(A.hi, B.hi);
         if (Math.abs(A.at - B.at) < 0.01 && hi - lo >= 2 * DOOR) list.push(doorAt(a, b, side, (lo + hi) / 2));
@@ -299,21 +448,28 @@ export function spare(plan) {
   );
   return list;
 }
-/** Everything pulled out of a staircase is one floor up. */
-export function floorOf(plan, r) {
-  let f = plan.base,
-    q = r;
-  for (let k = 0; q?.from && k < 40; k++) {
+/** How many staircases lie between a room and the first one. Everything pulled out of a staircase is one floor up. */
+export function rise(plan, r) {
+  let n = sheetOf(r) + (r.up ?? 0);
+  for (let q = r, k = 0; q?.from && k < 40; k++) {
     q = plan.rooms.find((x) => x.id === q.from);
-    if (q?.kind === 'stairs') f++;
+    n += (q?.kind === 'stairs' ? 1 : 0) + (q?.up ?? 0);
   }
-  return f;
+  return n;
 }
+/** `base` is the floor of the front door, wherever it stands. */
+export const floorOf = (plan, r) =>
+  plan.base +
+  rise(plan, r) -
+  rise(
+    plan,
+    plan.rooms.find((q) => q.id === plan.front.room),
+  );
 
 /** The stretches of a wall with nothing behind them. */
 export function open(rooms, r, side) {
   const W = wall(r, side),
-    O = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[side];
+    O = ACROSS[side];
   let free = [[W.lo, W.hi]];
   for (const q of rooms) {
     if (q.id === r.id) continue;
@@ -330,8 +486,12 @@ export function open(rooms, r, side) {
   }
   return free;
 }
+const THICK = 0.25;
+export const NEAR = THICK + 0.05;
 /** Tells whether a point outside the home has a way to the street, or lies in a yard with rooms all around it. */
-export function sky(rooms) {
+export function sky(all) {
+  // a gap nobody can squeeze through is no way to the street: every room counts a hand and a half wider than it is
+  const rooms = all.map((r) => ({ x: r.x - THICK, y: r.y - THICK, w: r.w + 2 * THICK, h: r.h + 2 * THICK }));
   const cuts = (at, size) => {
     const all = rooms.flatMap((r) => [r[at], r[at] + r[size]]).sort((a, b) => a - b),
       some = all.filter((v, i) => !i || v - all[i - 1] > 0.02);
@@ -382,12 +542,19 @@ export function facing(rooms, r, side, out = sky(rooms)) {
   const lines = upright(side) ? out.Y : out.X,
     list = [];
   for (const [a, b] of open(rooms, r, side)) {
-    const stops = [a, ...lines.filter((v) => v > a + 0.02 && v < b - 0.02), b];
+    const stops = [a, ...lines.filter((v) => v > a + 0.02 && v < b - 0.02), b],
+      here = [];
     for (let i = 1; i < stops.length; i++) {
-      if (!out.free(spot(r, side, (stops[i - 1] + stops[i]) / 2, 0.03))) continue;
-      if (list.length && Math.abs(list.at(-1)[1] - stops[i - 1]) < E) list.at(-1)[1] = stops[i];
-      else list.push([stops[i - 1], stops[i]]);
+      if (!out.free(spot(r, side, (stops[i - 1] + stops[i]) / 2, NEAR))) continue;
+      if (here.length && Math.abs(here.at(-1)[1] - stops[i - 1]) < E) here.at(-1)[1] = stops[i];
+      else here.push([stops[i - 1], stops[i]]);
     }
+    // a wall runs into the corner, even where the neighbor stands a hand wider
+    for (const s of here) {
+      if (s[0] - a < NEAR) s[0] = a;
+      if (b - s[1] < NEAR) s[1] = b;
+    }
+    list.push(...here);
   }
   return list;
 }
@@ -411,15 +578,33 @@ function outside(rooms, r, taken, need, air) {
   return best;
 }
 
+/** The window where somebody put it, if there is still a wall to the street for it. */
+function glazed(rooms, r, taken, air) {
+  const { side, at } = r.glass,
+    [a, b] = facing(rooms, r, side, air).find(([m, n]) => at > m && at < n) ?? [0, 0],
+    lo = Math.max(a, ...taken.filter((t) => t.side === side && t.at < at).map((t) => t.at + t.half)),
+    hi = Math.min(b, ...taken.filter((t) => t.side === side && t.at >= at).map((t) => t.at - t.half)),
+    half = Math.min(1, at - lo - 0.12, hi - at - 0.12);
+  return half >= 0.38 ? { side, at, len: hi - lo, half } : null;
+}
 /** The finished home in the shape the fire logic reads: names, floors, windows on real outside walls, and who sleeps where. */
 export function finish(plan) {
   const seen = {},
     count = {},
     people = [],
-    air = sky(plan.rooms);
+    floors = new Map();
+  for (const r of plan.rooms)
+    if (!floors.has(sheetOf(r))) {
+      const { rooms } = only(plan, sheetOf(r));
+      floors.set(sheetOf(r), { rooms, air: sky(rooms) });
+    }
   const rooms = plan.rooms.map((r) => {
-    const K = KINDS[r.kind],
-      n = (seen[r.kind] = (seen[r.kind] || 0) + 1),
+    const K = kindOf(r.kind),
+      high = K.sleep ? '' : (STOREY[sheetOf(r)] ?? ''),
+      n = (seen[r.kind + high] = (seen[r.kind + high] || 0) + 1),
+      own = high ? `${high} ${K.name.toLowerCase()}` : K.name,
+      the = high ? `The ${high.toLowerCase()} ${K.name.toLowerCase()}` : K.the,
+      { rooms: near, air } = floors.get(sheetOf(r)),
       taken = [],
       q = {
         id: r.id,
@@ -430,31 +615,38 @@ export function finish(plan) {
         h: r.h,
         from: r.from,
         side: r.side,
-        name: n > 1 ? `${K.name} ${n}` : K.name,
-        tag: (K.tag ?? K.name) + (n > 1 ? `\u00a0${n}` : ''),
+        ...(r.sheet && { sheet: r.sheet }),
+        name: n > 1 ? `${own} ${n}` : own,
+        tag: (K.tag ?? own) + (n > 1 ? `\u00a0${n}` : ''),
         the:
           n > 1
-            ? K.the.replace(
+            ? the.replace(
                 /^(The|Your|That) /,
                 (m) => `${m}${['', '', 'second', 'third', 'fourth', 'fifth'][n] ?? 'next'} `,
               )
-            : K.the,
+            : the,
         floor: floorOf(plan, r),
         alarm: !!r.alarm,
         sleep: !!K.sleep,
       };
-    if (plan.front.room === r.id) {
-      q.exit = { side: plan.front.side, at: plan.front.at };
-      taken.push({ ...q.exit, half: 1 });
-    } else if (r.back) {
-      const o = outside(plan.rooms, r, taken, 1.5, air);
-      if (o) {
-        q.exit = o;
-        taken.push({ ...o, half: 1 });
-      }
-    }
-    if (r.window ?? !!K.window) {
-      const o = outside(plan.rooms, r, taken, 1, air);
+    const ways = [
+        ...(plan.front.room === r.id ? [{ side: plan.front.side, at: plan.front.at }] : []),
+        ...(plan.backs ?? [])
+          .filter((b) => b.room === r.id)
+          .map(({ side, at, type = 'door', shut }) => ({ side, at, back: type, ...(shut && { shut }) })),
+      ],
+      // from a balcony on the ground floor you step onto the street; from a higher one you can only call
+      out = (e) => !e.shut && (e.back !== 'balcony' || q.floor <= 1);
+    taken.push(...ways.map((e) => ({ ...e, half: 1 })));
+    q.exits = ways.filter(out);
+    if (q.exits.length) q.exit = q.exits[0];
+    // a locked door is on the plan, but nobody gets out through it; a high balcony is a place to be seen
+    const shut = ways.filter((e) => e.shut),
+      balcony = ways.find((e) => e.back === 'balcony' && !out(e));
+    if (shut.length) q.shut = shut;
+    if (balcony) q.balcony = balcony;
+    if (r.window ?? (!!K.window && sheetOf(r) >= 0)) {
+      const o = (r.glass && glazed(near, r, taken, air)) ?? outside(near, r, taken, 1, air);
       if (o) q.window = o;
     }
     for (const who of K.sleep ?? []) {
@@ -466,6 +658,15 @@ export function finish(plan) {
         help: HELP.has(who),
       });
     }
+    if (plan.work && !K.empty)
+      people.push({
+        id: r.id,
+        name: `whoever is ${K.on ?? 'in'} ${q.the[0].toLowerCase()}${q.the.slice(1)}`,
+        tag: q.name,
+        room: r.id,
+        help: false,
+      });
+    if (r.check) q.check = true;
     return q;
   });
   const x = Math.min(...rooms.map((r) => r.x)),
@@ -478,5 +679,71 @@ export function finish(plan) {
     rooms,
     doors: plan.doors,
     people,
+    ...(plan.work && { work: plan.work }),
+  };
+}
+
+/** The same home with its floors laid out as large as they fit into a frame, `asp` times as wide as it is high.
+ * Higher floors come above lower ones, or to the right of them. `gain`: how much larger it has to get to be worth a change. */
+export function arrange(home, { asp, gap = 1.8, gain = 1 }) {
+  const floors = [...new Set(home.rooms.map(sheetOf))].sort((a, b) => a - b);
+  if (floors.length < 2) return home;
+  const box = new Map(floors.map((k) => [k, bounds(home.rooms.filter((q) => sheetOf(q) === k))])),
+    wide = (k) => box.get(k)[2] - box.get(k)[0],
+    high = (k) => box.get(k)[3] - box.get(k)[1],
+    fits = (w, h) => Math.min(asp / w, 1 / h);
+  let best = null;
+  // every way to cut the list of floors into rows
+  for (let cuts = 0; cuts < 1 << (floors.length - 1); cuts++) {
+    const rows = [[]];
+    floors.forEach((k, i) => {
+      if (i && cuts & (1 << (i - 1))) rows.push([]);
+      rows.at(-1).push(k);
+    });
+    const w = Math.max(...rows.map((r) => r.reduce((sum, k) => sum + wide(k), gap * (r.length - 1)))),
+      h = rows.reduce((sum, r) => sum + Math.max(...r.map(high)), gap * (rows.length - 1)),
+      k = fits(w, h);
+    if (!best || k > best.k + 1e-9) best = { k, rows, w };
+  }
+  const all = bounds(home.rooms);
+  if (best.k < fits(all[2] - all[0], all[3] - all[1]) * gain) return home;
+  const by = new Map();
+  let y = 0;
+  for (const r of best.rows) {
+    let x = (best.w - r.reduce((sum, k) => sum + wide(k), gap * (r.length - 1))) / 2;
+    for (const k of r) {
+      by.set(k, [x - box.get(k)[0], y - box.get(k)[3]]);
+      x += wide(k) + gap;
+    }
+    y -= Math.max(...r.map(high)) + gap;
+  }
+  const move = (r, e) => e && { ...e, at: e.at + by.get(sheetOf(r))[upright(e.side) ? 1 : 0] },
+    rooms = home.rooms.map((r) => {
+      const [dx, dy] = by.get(sheetOf(r)),
+        ways = r.exits?.map((e) => move(r, e));
+      return {
+        ...r,
+        x: r.x + dx,
+        y: r.y + dy,
+        window: move(r, r.window),
+        balcony: move(r, r.balcony),
+        shut: r.shut?.map((e) => move(r, e)),
+        exits: ways,
+        exit: ways?.[0],
+      };
+    }),
+    [left, top, right, bottom] = bounds(rooms);
+  return {
+    ...home,
+    x: left,
+    y: top,
+    w: right - left,
+    h: bottom - top,
+    rooms,
+    doors: home.doors.map((d) => {
+      if (d.stairs) return d;
+      const [dx, dy] = by.get(sheetOf(home.rooms.find((r) => r.id === d.a)));
+      return { ...d, x: d.x + dx, y: d.y + dy };
+    }),
   };
 }

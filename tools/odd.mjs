@@ -1,6 +1,6 @@
-// Awkward homes and awkward browsers: no WebGL, a studio high up, two floors, coming back later, keyboard only, and how smooth a pull is.
+// Awkward homes and awkward browsers: no WebGL, a studio high up, two floors, four floors, a very long home, coming back later, keyboard only, and how smooth a pull is.
 import { writeFile } from 'node:fs/promises';
-import { start, edit } from '../public/build.js';
+import { start, edit, storey } from '../public/build.js';
 import { add, house, launch, root, site, sleep } from './browser.mjs';
 
 const url = await site();
@@ -11,7 +11,21 @@ const silent = studio;
 studio = edit(studio, 'r2', { alarm: true });
 let home = house();
 home = { ...edit(edit(home, 'r5', { alarm: true }), 'r2', { alarm: true }), asked: true };
+// four levels, the most there can be
+let tower = add(add(start(), 'r1', [0, -5], 'living'), 'r1', [-5, 0], 'kitchen');
+tower = storey(tower, 'r1', 1);
+tower = add(add(tower, 'r4', [5, 0], 'kid'), 'r4', [-5, 0], 'bath');
+tower = storey(tower, 'r4', 1);
+tower = storey(add(tower, 'r7', [5, 0], 'ours'), 'r1', -1);
+tower = { ...tower, asked: true };
+// rooms in one line, on a narrow screen
+let long = start();
+for (const [i, kind] of ['living', 'ours', 'kid', 'elder', 'bath'].entries())
+  long = add(add(long, i ? 'r' + 2 * i : 'r1', [7, 0], kind), i ? 'r' + (2 * i + 1) : 'r1', [-7, 0], 'other');
+long = { ...long, asked: true };
 const jobs = [
+  ['tower', 390, 844, '', tower, 'r1', /Nothing wakes/],
+  ['long', 390, 844, '', long, 'r1', /Nothing wakes/],
   ['flat', 1200, 760, '?flat', home, 'r5', /Nobody can get to your child and the grandparent/],
   ['studio', 390, 844, '', studio, 'r1', /You can only wait/],
   ['silent', 390, 844, '', silent, 'r3', /Nothing wakes you/],
@@ -42,13 +56,22 @@ await Promise.all(
       const back = await pg.eval(
         `[...document.querySelectorAll('#acts button')].map(b=>b.textContent).join()`,
       );
-      if (back !== 'Burn my home') {
+      if (!back.startsWith('Burn my home')) {
         bad++;
         console.log(name, 'did not remember the home:', back);
       }
       await pg.eval(`document.querySelector('#acts button').click()`);
       await sleep(1300);
       await snap(name + '-home');
+      // every room is there to be touched: paper in its middle, and the middle on the screen
+      const shot = (await pg.send('Page.captureScreenshot', { format: 'png' })).data,
+        lost = await pg.eval(
+          `(async()=>{const i=new Image();i.src='data:image/png;base64,${shot}';await i.decode();const c=document.createElement('canvas'),k=i.width/innerWidth;c.width=i.width;c.height=i.height;const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(i,0,0);return paper.home.rooms.filter(r=>{const [a,b]=paper.at(r.x+r.w/2,r.y+r.h/2);if(a<0||b<0||a>innerWidth||b>innerHeight)return true;const d=x.getImageData(a*k-6,b*k-6,12,12).data;let n=0;for(let j=0;j<d.length;j+=4)if(d[j+2]>150&&d[j+1]>105)n++;return n<30}).map(r=>r.name)})()`,
+        );
+      if (lost.length) {
+        bad++;
+        console.log(name, 'rooms not on the screen:', lost.join(', '));
+      }
       await pg.eval(`paper.burn('${burn}')`);
       await sleep(4200);
       await snap(name + '-burnt');

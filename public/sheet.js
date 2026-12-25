@@ -81,7 +81,13 @@ export async function sheet(home, { steps = [], todo = [], meet = null, drills =
     left = [
       { head: 'Before it rings' },
       ...(bad.length ? [`A fire in ${list(bad)} still leaves someone behind. Find a way first.`] : [])
-        .concat(todo.map(plain), 'Test every alarm once a month.', 'Sleep with the doors shut.')
+        .concat(
+          todo.map(plain),
+          'Test every alarm once a month.',
+          home.work
+            ? 'Keep every way out clear and unlocked while anyone is inside.'
+            : 'Sleep with the doors shut.',
+        )
         .map((text) => ({ text, box: true })),
     ];
   const beds = [...new Set(home.people.map((p) => p.room))].map((id) => room(home, id)),
@@ -98,10 +104,13 @@ export async function sheet(home, { steps = [], todo = [], meet = null, drills =
   const right = [
     { head: 'On the way out' },
     { text: `Feel the door. If it is hot, leave it shut${hot}.` },
+    ...(home.work ? [{ text: 'Take visitors with you. Leave everything else.' }] : []),
     { text: 'Shut every door behind you.' },
     { text: 'Get out and stay out. Call from outside.' },
     { fill: 'Number to call' },
-    ...(asleep.length ? [{ head: 'Who wakes whom' }, ...asleep.map((n) => ({ fill: n }))] : []),
+    ...(asleep.length
+      ? [{ head: home.work ? 'Who checks' : 'Who wakes whom' }, ...asleep.map((n) => ({ fill: n }))]
+      : []),
   ];
   // the words above
   font(c, 214, 880);
@@ -155,7 +164,15 @@ export async function sheet(home, { steps = [], todo = [], meet = null, drills =
   );
   // drills: the last two that were run here, then room for the next ones
   font(c, 62, 880);
-  c.fillText('Drills, twice a year, once at night', PAD, foot + 110);
+  c.fillText(
+    home.work ? 'Drills, at least once a year' : 'Drills, twice a year, once at night',
+    PAD,
+    foot + 110,
+  );
+  if (home.work) {
+    font(c, 34, 560);
+    c.fillText('This page does not replace the evacuation plan the law may ask of you.', PAD, H - 34);
+  }
   const cell = (W - 2 * PAD - 3 * 60) / 4,
     ran = drills.slice(-2);
   for (let i = 0; i < 4; i++) {

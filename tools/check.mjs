@@ -3,10 +3,11 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const GROUPS = [
-  ['novice'],
-  ['exit', 'drill', 'touch', 'font'],
-  ['mend', 'print', 'walk', 'odd'],
-  ['apart', 'hidden'],
+  ['novice', 'font'],
+  ['change', 'hidden', 'odd'],
+  ['exit', 'touch'],
+  ['drill', 'walk'],
+  ['mend', 'print', 'apart'],
 ];
 const asked = process.argv.slice(2);
 const run = (name) =>

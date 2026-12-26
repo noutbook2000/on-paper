@@ -11,7 +11,7 @@ A drawn escape plan doesn't answer back. You can mark two ways out of every room
 ## What it does
 
 1. **Draw.** Start at the front door and touch the paper flaps: each one unfolds a room. Pull a wall, a door, or a window to where it really is. Touch a wall to put one more door or window in it. Add a back door, a fire escape, a balcony, or another floor. Then say who sleeps where, and touch the rooms that have a smoke alarm.
-   Or skip the drawing: [bring a photo or a PDF](#a-plan-you-already-have) of a plan.
+   Or skip the drawing: [bring a photo or a PDF](#a-plan-you-already-have) of a plan, right from the first screen.
 2. **Burn.** Touch any room. The rooms it cuts off fall from the sheet, and the people left behind turn orange.
 3. **Fix.** On Paper suggests one change at a time, starting with the one that stops somebody from being left behind.
 4. **Drill.** Pick a meeting place and lock the phone. The alarm rings, the clock runs, and you touch each name as they arrive.

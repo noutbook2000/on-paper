@@ -361,6 +361,8 @@ const saved = (work) => JSON.parse(localStorage.getItem(SAVED(work)) ?? 'null'),
         ? [`Burn my ${of}`, () => mine(p), true]
         : [`Finish drawing my ${of}`, () => build(p), true];
   };
+/** The button for a plan somebody already has. */
+const bringOne = (quiet) => ['Use my plan (photo or PDF)', () => pickFile(), quiet];
 /** The list of changes outlives the page, until the home itself changes. */
 const KEPT = 'on-paper.changed',
   keep = () =>
@@ -446,6 +448,7 @@ function whole() {
             who: 'Touch any room.',
             acts: [
               localStorage.getItem(SAVE) ? mineNow() : ['Draw my home', () => build(), true],
+              bringOne(true),
               shopNow(),
               ...kept(),
             ],
@@ -1422,9 +1425,9 @@ function prompt(now, note = '') {
     return words(
       {
         say: `Start at ${plan.work ? 'the' : 'your'} front door.`,
-        who: `${hey}This is the ${kindOf(r0.kind).name.toLowerCase()} behind it, seen from above. Touch a paper flap where the next room is, and it unfolds. Or bring a plan you already have: a photo, a screenshot, or a PDF.`,
+        who: `${hey}This is the ${kindOf(r0.kind).name.toLowerCase()} behind it, seen from above. Touch a paper flap where the next room is, and it unfolds. Or bring a plan you already have.`,
         acts: [
-          ['Use a plan I have', pickFile],
+          bringOne(),
           [
             plan.work ? 'Change this room' : 'This isn’t a hall',
             () => {
@@ -1865,10 +1868,22 @@ const pickFile = () => file.click();
 /** Takes in a picture or a PDF, wherever it comes from: the button, a file dropped on the page, or the clipboard. */
 async function bring(image) {
   if (!image) return;
+  if (!atStart() || !saved()) return onTable(image);
+  words({
+    say: 'You already drew a home.',
+    who: 'The new plan takes its place.',
+    acts: [
+      ['Use the new plan', () => onTable(image)],
+      ['Keep my home', front, true],
+    ],
+  });
+}
+async function onTable(image) {
   if (mode !== 'trace') {
+    const first = atStart();
     if (LIVE.includes(mode) || !plan) build(start());
     if (!bare()) return;
-    base = level ? { plan, sheet: level } : { work: plan.work, sheet: 0, from: plan };
+    base = level ? { plan, sheet: level } : { work: plan.work, sheet: 0, from: plan, first };
   }
   putAway();
   mode = 'trace';
@@ -1994,8 +2009,9 @@ addEventListener('paste', (e) => {
   const image = [...(e.clipboardData?.files ?? [])][0];
   if (image && nearly()) bring(image);
 });
-/** Off the picture, to where the drawing was before. */
+/** Off the picture, to where the drawing was before, or to the start if there was none. */
 function untrace() {
+  if (base.first) return exit();
   putAway();
   mode = 'build';
   pickedOne = false;

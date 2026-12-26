@@ -151,7 +151,7 @@ async function visit([how, w, h, dpr, port, half]) {
       await page.eval(
         `paper.bring(new File([Uint8Array.from(atob(${JSON.stringify(PICTURES[name])}),c=>c.charCodeAt(0))],'plan.png',{type:'image/png'})).then(()=>1)`,
       );
-      for (let i = 0; i < 50 && !['text', 'document', 'locked', 'damaged'].includes(name) && !(await page.eval('paper.tracer.ready')); i++) await sleep(200);
+      for (let i = 0; i < 50 && !['text', 'document', 'locked', 'damaged'].includes(name) && !(await says()).startsWith('You already') && !(await page.eval('paper.tracer.ready')); i++) await sleep(200);
       await calm();
     },
     open = async (path = '') => {
@@ -377,7 +377,7 @@ async function visit([how, w, h, dpr, port, half]) {
       await bring(name);
       if ((await says()) !== answer) fail(name, 'is answered with', await says());
       await press('Back');
-      if (!(await says()).startsWith('Start at')) fail('no way back from it', await says());
+      if (!(await says()).startsWith('Burn your home')) fail('no way back from it', await says());
     }
   } else {
     // ——— two floors in one picture
@@ -460,7 +460,38 @@ async function visit([how, w, h, dpr, port, half]) {
     await bring('text');
     if ((await says()) !== 'I can’t open that file.') fail('a text file is taken for a picture', await says());
     await press('Back');
-    if (!(await says()).startsWith('Start at')) fail('no way back', await says());
+    if (!(await says()).startsWith('Burn your home')) fail('no way back to the start', await says());
+    await press('Draw my home');
+    await bring('text');
+    await press('Back');
+    if (!(await says()).startsWith('Start at')) fail('no way back to the drawing', await says());
+    // ——— a plan from the first screen
+    await open();
+    await page.eval('localStorage.clear()');
+    await open();
+    await snap('first');
+    await page.eval('window.chosen=0;HTMLInputElement.prototype.click=function(){if(this.type==="file")window.chosen++};1');
+    await press('Use my plan (photo or PDF)');
+    if (!(await page.eval('window.chosen'))) fail('the first screen does not ask for a file');
+    await bring('photo');
+    await press('Yes, every room', 1500);
+    await press('Yes, that’s it');
+    const home = () => page.eval('localStorage.getItem("on-paper.home")');
+    const kept = await home();
+    if (!kept || JSON.parse(kept).rooms.length !== first.rooms.length) fail('a home from the first screen is not kept');
+    // ——— and one more, when a home is there already
+    await open();
+    await bring('photo');
+    if ((await says()) !== 'You already drew a home.') fail('a drawn home is replaced without a word', await says());
+    await snap('already');
+    await press('Keep my home');
+    if (!(await says()).startsWith('Burn your home') || (await home()) !== kept) fail('the drawn home is not kept', await says());
+    await bring('photo');
+    await press('Use the new plan', 1500);
+    await calm();
+    if (!(await papers()).length) fail('the new plan is not read');
+    await press('Back');
+    if (!(await says()).startsWith('Burn your home') || (await home()) !== kept) fail('looking at a new plan costs the drawn home', await says());
   }
 
   if (errors.length) fail('errors on the page', ...errors.slice(0, 3));

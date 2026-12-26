@@ -282,6 +282,15 @@ async function visit([how, w, h, dpr, port, half]) {
         for (let i = 0; i < 60 && !(await page.eval('paper.tracer.ready')); i++) await sleep(150);
         await calm();
         return (await papers()).length;
+      },
+      // what was read before must not show between the pages
+      bareTable = async (when) => {
+        if (
+          await page.eval(
+            `(()=>{const c=document.getElementById('photo');return c.width>0&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v)})()`,
+          )
+        )
+          fail('an old plan lies under the pages', when);
       };
     await open();
     await page.eval('localStorage.clear()');
@@ -308,6 +317,7 @@ async function visit([how, w, h, dpr, port, half]) {
     if ((await papers()).length !== ground.rooms.length - 1) fail('the first page forgot what was done to it');
     await press('Back');
     if ((await says()) !== 'Which page has your plan?') fail('no way back to the pages', await says());
+    await bareTable('after going back');
     await press('These are my floors');
     await papersNow();
     await press('Yes, every room');
@@ -331,6 +341,9 @@ async function visit([how, w, h, dpr, port, half]) {
     await bring('page');
     n = (await papers()).length;
     if (n !== ground.rooms.length) fail('rooms on a single page', n, 'of', ground.rooms.length);
+    await bring('document');
+    await bareTable('after another file');
+    await bring('page');
     await press('Show where the plan is');
     await snap('frame');
     if ((await says()) !== 'Where is the plan?') fail('nothing to frame', await says());

@@ -521,6 +521,9 @@ export function tracing({ canvas, room, changed }) {
       raw = found = help = chalks = ask = source = part = held = null;
       framing = false;
       papers = [];
+      // nothing draws over it any more, and the pages of a document lie on top
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, canvas.width, canvas.height);
     },
     /** Everything on the table, to put it aside for another floor, and to lay it there again. */
     keep: () => ({ raw, source, part, found, papers, next }),
